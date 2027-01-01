@@ -6,6 +6,12 @@
   <title>动态简谱播放器 · 韵谱馆</title>
   <meta name="description" content="交互式动态简谱播放器：实时扫谱游标、跳动节拍弹球、多音色合成（京胡/竹笛/古筝/钢琴）、板眼节拍器、移调变速、单行循环与 WAV 音频导出。" />
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23b23728'/%3E%3Crect x='5' y='5' width='54' height='54' rx='10' fill='none' stroke='%23fffaf5' stroke-opacity='0.4' stroke-width='2.5'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-size='34' font-family='serif' font-weight='700' fill='%23fffaf5'%3E韵%3C/text%3E%3C/svg%3E" />
+  <link rel="manifest" href="manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="icons/apple-touch-icon.png" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-title" content="韵谱馆" />
+  <meta name="theme-color" content="#f6f2ea" media="(prefers-color-scheme: light)" />
+  <meta name="theme-color" content="#141312" media="(prefers-color-scheme: dark)" />
   <link rel="stylesheet" href="styles/main.css" />
   <script>try{var m=localStorage.getItem('jianpu_live_theme_mode');if(m==='light'||m==='dark')document.documentElement.dataset.theme=m;}catch(e){}</script>
 </head>
@@ -197,6 +203,7 @@
   <footer class="site-footer">
     <div class="container">
       <div>快捷键：<kbd>Space</kbd> 播放/暂停 · <kbd>←</kbd>/<kbd>→</kbd> 切换小节 · <kbd>[</kbd>/<kbd>]</kbd> 调节速度 · <kbd>R</kbd> 回到开头</div>
+      <div id="offlineStatusBadge" style="margin-top:4px;opacity:0.85;">支持离线使用 · 启动时自动检查更新</div>
     </div>
   </footer>
 

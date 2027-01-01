@@ -8,6 +8,7 @@ import { degreeToMidi } from './engine/music-theory.js';
 import { renderMiniMotifSvg } from './engine/score-renderer.js';
 import { ScoreAudioEngine } from './engine/audio-engine.js';
 import { initTheme } from './theme.js';
+import { initPWA } from './pwa.js';
 
 const HISTORY_KEY = 'jianpu_live_recent';
 
@@ -33,6 +34,7 @@ function formatRecent(ts) {
 
 function initHome() {
   initTheme(document.getElementById('themeToggleBtn'));
+  initPWA();
 
   const previewAudio = new ScoreAudioEngine();
   let previewStopTimer = null;

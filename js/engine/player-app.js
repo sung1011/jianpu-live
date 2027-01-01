@@ -15,6 +15,7 @@ import {
   synthesizeTimelineWavBlob,
 } from './audio-engine.js';
 import { initTheme } from '../theme.js';
+import { initPWA } from '../pwa.js';
 
 const HISTORY_KEY = 'jianpu_live_recent';
 
@@ -40,6 +41,7 @@ function wallNowSec() {
 
 async function bootPlayer() {
   initTheme(document.getElementById('themeToggleBtn'));
+  initPWA();
 
   const params = new URLSearchParams(window.location.search);
   const requestedId = params.get('song') || SONG_CATALOG[0].id;

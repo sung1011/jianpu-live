@@ -1242,3 +1242,36 @@ button, input, select {
     display: inline-flex;
   }
 }
+
+/* PWA Offline & Update Toast */
+.pwa-toast {
+  position: fixed;
+  left: 50%;
+  bottom: 18px;
+  transform: translateX(-50%);
+  z-index: 60;
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: center;
+  gap: 10px;
+  max-width: calc(100vw - 24px);
+  padding: 10px 14px;
+  border-radius: var(--radius-md);
+  border: 1px solid var(--border-strong);
+  background: var(--bg-elevated);
+  color: var(--fg);
+  box-shadow: var(--shadow-md);
+  font-size: 13px;
+}
+
+.pwa-toast.hidden {
+  display: none;
+}
+
+.pwa-toast-actions {
+  display: flex;
+  align-items: center;
+  gap: 6px;
+}
+
