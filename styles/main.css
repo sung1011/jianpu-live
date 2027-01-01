@@ -20,6 +20,12 @@
   --primary-glow: rgba(178, 55, 40, 0.22);
   --gold: #b37d2b;
   --gold-soft: rgba(179, 125, 43, 0.15);
+  --status-online: #287d52;
+  --status-online-soft: rgba(40, 125, 82, 0.12);
+  --status-offline: #b6701a;
+  --status-offline-soft: rgba(182, 112, 26, 0.14);
+  --status-updating: #2766a8;
+  --status-updating-soft: rgba(39, 102, 168, 0.13);
   --shadow-sm: 0 2px 10px rgba(45, 34, 20, 0.05);
   --shadow-md: 0 10px 30px rgba(45, 34, 20, 0.08);
   --radius-sm: 8px;
@@ -48,6 +54,12 @@
   --primary-glow: rgba(224, 96, 78, 0.28);
   --gold: #dfa852;
   --gold-soft: rgba(223, 168, 82, 0.18);
+  --status-online: #44bc83;
+  --status-online-soft: rgba(68, 188, 131, 0.16);
+  --status-offline: #e5a94c;
+  --status-offline-soft: rgba(229, 169, 76, 0.18);
+  --status-updating: #5ea2e8;
+  --status-updating-soft: rgba(94, 162, 232, 0.18);
   --shadow-sm: 0 2px 12px rgba(0, 0, 0, 0.28);
   --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.42);
 }
@@ -70,6 +82,12 @@
     --primary-glow: rgba(224, 96, 78, 0.28);
     --gold: #dfa852;
     --gold-soft: rgba(223, 168, 82, 0.18);
+    --status-online: #44bc83;
+    --status-online-soft: rgba(68, 188, 131, 0.16);
+    --status-offline: #e5a94c;
+    --status-offline-soft: rgba(229, 169, 76, 0.18);
+    --status-updating: #5ea2e8;
+    --status-updating-soft: rgba(94, 162, 232, 0.18);
     --shadow-sm: 0 2px 12px rgba(0, 0, 0, 0.28);
     --shadow-md: 0 12px 32px rgba(0, 0, 0, 0.42);
   }
@@ -1274,4 +1292,64 @@ button, input, select {
   align-items: center;
   gap: 6px;
 }
+
+/* Top Toolbar Network / Update Status Indicator */
+.net-status-btn {
+  gap: 5px;
+  padding: 5px 10px;
+  font-weight: 600;
+  transition: background-color 0.18s ease, color 0.18s ease, border-color 0.18s ease;
+}
+
+.net-status-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  flex-shrink: 0;
+  background: currentColor;
+}
+
+.net-status-icon {
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+.net-status-btn[data-status="online"] {
+  color: var(--status-online);
+  background: var(--status-online-soft);
+  border-color: color-mix(in srgb, var(--status-online) 32%, var(--border));
+}
+
+.net-status-btn[data-status="offline"] {
+  color: var(--status-offline);
+  background: var(--status-offline-soft);
+  border-color: color-mix(in srgb, var(--status-offline) 36%, var(--border));
+}
+
+.net-status-btn[data-status="updating"] {
+  color: var(--status-updating);
+  background: var(--status-updating-soft);
+  border-color: color-mix(in srgb, var(--status-updating) 36%, var(--border));
+}
+
+.net-status-btn[data-status="update-ready"] {
+  color: var(--primary);
+  background: var(--primary-soft);
+  border-color: color-mix(in srgb, var(--primary) 45%, var(--border));
+}
+
+.net-status-btn[data-status="update-ready"] .net-status-dot {
+  box-shadow: 0 0 0 3px var(--primary-glow);
+}
+
+@keyframes netSpin {
+  from { transform: rotate(0deg); }
+  to { transform: rotate(360deg); }
+}
+
+.net-spin {
+  animation: netSpin 0.9s linear infinite;
+}
+
 
