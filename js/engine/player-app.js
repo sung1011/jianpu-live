@@ -14,6 +14,11 @@ import {
   TIMBRE_OPTIONS,
   synthesizeTimelineWavBlob,
 } from './audio-engine.js';
+import {
+  checkVideoExportCapability,
+  exportSongToMp4,
+  getActiveDocumentTheme,
+} from './video-exporter.js';
 import { initTheme } from '../theme.js';
 import { initPWA } from '../pwa.js';
 
@@ -983,7 +988,193 @@ async function bootPlayer() {
 
   document.getElementById('exportWavBtn').addEventListener('click', exportWavFile);
 
+  // MP4 Dynamic Video Export Modal Controller
+  const mp4Modal = document.getElementById('mp4ExportModal');
+  const mp4SummaryText = document.getElementById('mp4SummaryText');
+  const mp4CapWarning = document.getElementById('mp4CapWarning');
+  const mp4PresetSelect = document.getElementById('mp4PresetSelect');
+  const mp4ThemeSelect = document.getElementById('mp4ThemeSelect');
+  const mp4FpsSelect = document.getElementById('mp4FpsSelect');
+  const mp4WatermarkInput = document.getElementById('mp4WatermarkInput');
+  const mp4BallCheck = document.getElementById('mp4BallCheck');
+  const mp4KeyboardCheck = document.getElementById('mp4KeyboardCheck');
+  const mp4CountInCheck = document.getElementById('mp4CountInCheck');
+  const mp4ProgressArea = document.getElementById('mp4ProgressArea');
+  const mp4ProgressMsg = document.getElementById('mp4ProgressMsg');
+  const mp4ProgressPct = document.getElementById('mp4ProgressPct');
+  const mp4ProgressFill = document.getElementById('mp4ProgressFill');
+  const mp4ErrorBox = document.getElementById('mp4ErrorBox');
+  const mp4ResultArea = document.getElementById('mp4ResultArea');
+  const mp4ResultInfo = document.getElementById('mp4ResultInfo');
+  const mp4RedownloadLink = document.getElementById('mp4RedownloadLink');
+  const mp4PreviewVideo = document.getElementById('mp4PreviewVideo');
+  const mp4StartBtn = document.getElementById('mp4StartBtn');
+  const mp4CancelBtn = document.getElementById('mp4CancelBtn');
+  const mp4CloseBtn = document.getElementById('mp4CloseBtn');
+
+  let mp4AbortController = null;
+  let mp4Exporting = false;
+  let lastMp4Url = null;
+
+  const mp4FormControls = [
+    mp4PresetSelect,
+    mp4ThemeSelect,
+    mp4FpsSelect,
+    mp4WatermarkInput,
+    mp4BallCheck,
+    mp4KeyboardCheck,
+    mp4CountInCheck,
+  ];
+
+  function setMp4FormDisabled(disabled) {
+    mp4FormControls.forEach((el) => { el.disabled = disabled; });
+  }
+
+  function updateMp4Summary() {
+    const modeObj = song.modes.find((m) => m.id === state.mode) || song.modes[0];
+    const timbreObj = TIMBRE_OPTIONS.find((t) => t.id === state.timbre);
+    const timbreShort = timbreObj ? timbreObj.label.split('（')[0] : state.timbre;
+    const keys = [...new Set(timeline.sections.map((s) => keyNameFromRoot(s.keyRootMidi)))];
+    const keyStr = keys.length > 1 ? `1=${keys.join('–')}` : `1=${keys[0]}`;
+    const totalSec = timeline.totalBeats * (60 / state.bpm) + 1.95;
+    mp4SummaryText.textContent = `《${song.title}》· ${modeObj.label} · ${timbreShort} · ${keyStr} · ${state.bpm} BPM · 约 ${formatTime(totalSec)}`;
+  }
+
+  function openMp4Modal() {
+    if (state.isPlaying) pausePlayback();
+    mp4BallCheck.checked = state.showBall;
+    mp4KeyboardCheck.checked = state.showKeyboard;
+    mp4CountInCheck.checked = state.countIn;
+    updateMp4Summary();
+
+    mp4ErrorBox.classList.add('hidden');
+    const cap = checkVideoExportCapability();
+    if (!cap.supported) {
+      mp4CapWarning.textContent = '当前浏览器暂不支持 WebCodecs 硬件视频编码，请升级至最新版 Chrome、Edge、Firefox 桌面端或 Safari 26+ 后使用 MP4 导出。';
+      mp4CapWarning.classList.remove('hidden');
+      mp4StartBtn.disabled = true;
+    } else {
+      mp4CapWarning.classList.add('hidden');
+      mp4StartBtn.disabled = false;
+    }
+
+    mp4Modal.classList.remove('hidden');
+  }
+
+  function closeMp4Modal() {
+    if (mp4Exporting) return;
+    try { mp4PreviewVideo.pause(); } catch (_) {}
+    mp4Modal.classList.add('hidden');
+  }
+
+  async function startMp4Export() {
+    if (mp4Exporting) return;
+    mp4Exporting = true;
+    mp4AbortController = new AbortController();
+
+    mp4ErrorBox.classList.add('hidden');
+    mp4ResultArea.classList.add('hidden');
+    mp4ProgressArea.classList.remove('hidden');
+    mp4ProgressFill.style.width = '2%';
+    mp4ProgressPct.textContent = '2%';
+    mp4ProgressMsg.textContent = '初始化 MP4 编码引擎…';
+
+    setMp4FormDisabled(true);
+    mp4StartBtn.disabled = true;
+    mp4StartBtn.textContent = '导出中…';
+    mp4CancelBtn.textContent = '取消导出';
+    mp4CloseBtn.disabled = true;
+
+    const chosenTheme = mp4ThemeSelect.value === 'auto' ? getActiveDocumentTheme() : mp4ThemeSelect.value;
+
+    try {
+      const result = await exportSongToMp4({
+        song,
+        timeline,
+        noteGeom,
+        lineUIs,
+        playbackState: { ...state },
+        options: {
+          preset: mp4PresetSelect.value,
+          theme: chosenTheme,
+          fps: Number(mp4FpsSelect.value) || 30,
+          showBall: mp4BallCheck.checked,
+          showKeyboard: mp4KeyboardCheck.checked,
+          countIn: mp4CountInCheck.checked,
+          watermark: mp4WatermarkInput.value,
+        },
+        signal: mp4AbortController.signal,
+        onProgress: ({ progress, message }) => {
+          const pct = Math.min(100, Math.max(0, Math.round(progress * 100)));
+          mp4ProgressFill.style.width = `${pct}%`;
+          mp4ProgressPct.textContent = `${pct}%`;
+          mp4ProgressMsg.textContent = message;
+        },
+      });
+
+      if (lastMp4Url) URL.revokeObjectURL(lastMp4Url);
+      lastMp4Url = URL.createObjectURL(result.blob);
+
+      // Trigger automatic file download
+      const a = document.createElement('a');
+      a.href = lastMp4Url;
+      a.download = result.filename;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+
+      // Show instant video preview & redownload button
+      const mb = (result.sizeBytes / (1024 * 1024)).toFixed(2);
+      const aacNote = result.usedWasmAac ? ' · 兼容AAC' : '';
+      mp4ResultInfo.textContent = `已生成 ${result.width}×${result.height} · ${result.fps}fps · ${formatTime(result.durationSec)} · ${mb} MB${aacNote}`;
+      mp4RedownloadLink.href = lastMp4Url;
+      mp4RedownloadLink.download = result.filename;
+      mp4PreviewVideo.src = lastMp4Url;
+      mp4ResultArea.classList.remove('hidden');
+      mp4ResultArea.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    } catch (err) {
+      if (err && err.name === 'AbortError') {
+        mp4ProgressMsg.textContent = '已取消导出';
+      } else {
+        mp4ErrorBox.textContent = `导出失败：${err?.message || String(err)}`;
+        mp4ErrorBox.classList.remove('hidden');
+      }
+    } finally {
+      mp4Exporting = false;
+      mp4AbortController = null;
+      setMp4FormDisabled(false);
+      mp4StartBtn.disabled = false;
+      mp4StartBtn.textContent = '开始生成 MP4';
+      mp4CancelBtn.textContent = '关闭';
+      mp4CloseBtn.disabled = false;
+    }
+  }
+
+  document.getElementById('exportMp4Btn').addEventListener('click', openMp4Modal);
+  const mp4HeaderBtn = document.getElementById('exportMp4HeaderBtn');
+  if (mp4HeaderBtn) mp4HeaderBtn.addEventListener('click', openMp4Modal);
+
+  mp4StartBtn.addEventListener('click', startMp4Export);
+  mp4CloseBtn.addEventListener('click', closeMp4Modal);
+  mp4CancelBtn.addEventListener('click', () => {
+    if (mp4Exporting && mp4AbortController) {
+      mp4CancelBtn.disabled = true;
+      mp4ProgressMsg.textContent = '正在中止编码…';
+      mp4AbortController.abort();
+      setTimeout(() => { mp4CancelBtn.disabled = false; }, 300);
+    } else {
+      closeMp4Modal();
+    }
+  });
+  mp4Modal.addEventListener('click', (e) => {
+    if (e.target === mp4Modal && !mp4Exporting) closeMp4Modal();
+  });
+
   window.addEventListener('keydown', (e) => {
+    if (!mp4Modal.classList.contains('hidden')) {
+      if (e.key === 'Escape' && !mp4Exporting) closeMp4Modal();
+      return;
+    }
     if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
     if (e.code === 'Space') {
       e.preventDefault();

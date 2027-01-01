@@ -22,6 +22,53 @@ export class ScoreAudioEngine {
     this.onResumeCallback = null;
   }
 
+  attachContext(ctx, { masterGainValue = 0.78 } = {}) {
+    this.ctx = ctx;
+    this.masterGain = ctx.createGain();
+    this.masterGain.gain.value = masterGainValue;
+    this.masterGain.connect(ctx.destination);
+
+    // Lightweight stereo ambient delay (instant startup, zero ConvolverNode lag)
+    try {
+      this.reverbSend = ctx.createGain();
+      this.reverbSend.gain.value = 0.20;
+      const dL = ctx.createDelay(0.5); dL.delayTime.value = 0.13;
+      const dR = ctx.createDelay(0.5); dR.delayTime.value = 0.20;
+      const fb = ctx.createGain(); fb.gain.value = 0.28;
+      const lp = ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2200;
+      this.reverbSend.connect(lp);
+      lp.connect(dL); lp.connect(dR);
+      dL.connect(fb); fb.connect(dR);
+      if (typeof ctx.createStereoPanner === 'function') {
+        const panL = ctx.createStereoPanner(); panL.pan.value = -0.35;
+        const panR = ctx.createStereoPanner(); panR.pan.value = 0.35;
+        dL.connect(panL); panL.connect(this.masterGain);
+        dR.connect(panR); panR.connect(this.masterGain);
+      } else {
+        dL.connect(this.masterGain); dR.connect(this.masterGain);
+      }
+    } catch (_) {
+      this.reverbSend = null;
+    }
+
+    try {
+      const length = Math.floor(ctx.sampleRate * 0.25);
+      const buf = ctx.createBuffer(1, length, ctx.sampleRate);
+      const data = buf.getChannelData(0);
+      for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
+      this.noiseBuffer = buf;
+    } catch (_) {
+      this.noiseBuffer = null;
+    }
+  }
+
+  _canSchedule() {
+    const ctx = this.ctx;
+    if (!ctx) return false;
+    const isOffline = typeof OfflineAudioContext !== 'undefined' && ctx instanceof OfflineAudioContext;
+    return isOffline || ctx.state === 'running';
+  }
+
   ensureContext() {
     if (this.webAudioFailed) return null;
     try {
@@ -31,38 +78,9 @@ export class ScoreAudioEngine {
           this.webAudioFailed = true;
           return null;
         }
-        this.ctx = new AC();
-        this.masterGain = this.ctx.createGain();
-        this.masterGain.gain.value = 0.78;
-        this.masterGain.connect(this.ctx.destination);
-
-        // Lightweight stereo ambient delay (instant startup, zero ConvolverNode lag)
-        try {
-          this.reverbSend = this.ctx.createGain();
-          this.reverbSend.gain.value = 0.20;
-          const dL = this.ctx.createDelay(0.5); dL.delayTime.value = 0.13;
-          const dR = this.ctx.createDelay(0.5); dR.delayTime.value = 0.20;
-          const fb = this.ctx.createGain(); fb.gain.value = 0.28;
-          const lp = this.ctx.createBiquadFilter(); lp.type = 'lowpass'; lp.frequency.value = 2200;
-          this.reverbSend.connect(lp);
-          lp.connect(dL); lp.connect(dR);
-          dL.connect(fb); fb.connect(dR);
-          dL.connect(this.masterGain); dR.connect(this.masterGain);
-        } catch (_) {
-          this.reverbSend = null;
-        }
-
-        try {
-          const length = Math.floor(this.ctx.sampleRate * 0.25);
-          const buf = this.ctx.createBuffer(1, length, this.ctx.sampleRate);
-          const data = buf.getChannelData(0);
-          for (let i = 0; i < length; i++) data[i] = Math.random() * 2 - 1;
-          this.noiseBuffer = buf;
-        } catch (_) {
-          this.noiseBuffer = null;
-        }
-
-        this.ctx.onstatechange = () => {
+        const ctx = new AC();
+        this.attachContext(ctx);
+        ctx.onstatechange = () => {
           if (this.ctx && this.ctx.state === 'running' && this.onResumeCallback) {
             this.onResumeCallback();
           }
@@ -92,8 +110,8 @@ export class ScoreAudioEngine {
   }
 
   triggerMelodyNote(timbre, midi, graceMidi, startTime, durSec, velocity = 0.36) {
+    if (!this._canSchedule() || midi === null || durSec <= 0.01) return;
     const ctx = this.ctx;
-    if (!ctx || ctx.state !== 'running' || midi === null || durSec <= 0.01) return;
     const freq = midiToFreq(midi);
     const graceFreq = graceMidi !== null ? midiToFreq(graceMidi) : null;
     const graceLen = graceFreq ? Math.min(0.11, durSec * 0.26) : 0;
@@ -314,8 +332,8 @@ export class ScoreAudioEngine {
   }
 
   triggerAccompChord(keyRootMidi, intervals, startTime, barDurSec) {
+    if (!this._canSchedule()) return;
     const ctx = this.ctx;
-    if (!ctx || ctx.state !== 'running') return;
     const baseMidi = keyRootMidi - 12;
     intervals.forEach((semi, idx) => {
       const t = startTime + idx * 0.032;
@@ -348,8 +366,8 @@ export class ScoreAudioEngine {
   }
 
   triggerWoodblock(startTime, isStrong) {
+    if (!this._canSchedule()) return;
     const ctx = this.ctx;
-    if (!ctx || ctx.state !== 'running') return;
     const osc = ctx.createOscillator();
     osc.type = 'triangle';
     const f0 = isStrong ? 1180 : 780;
@@ -370,6 +388,107 @@ export class ScoreAudioEngine {
     osc.start(startTime);
     osc.stop(startTime + 0.08);
   }
+}
+
+// ============================================================================
+// High-Quality Offline Stereo Audio Renderer (48kHz via OfflineAudioContext)
+// Produces exact-sync AudioBuffer matching live Web Audio synth for MP4 export
+// ============================================================================
+export async function renderTimelineAudioBuffer(
+  timeline,
+  {
+    bpm,
+    timbre,
+    accompaniment = true,
+    metronome = false,
+    countIn = false,
+    leadInSec = 0.45,
+    tailSec = 1.6,
+    sampleRate = 48000,
+  }
+) {
+  const secPerBeat = 60 / bpm;
+  const beatsPerBar = timeline.beatsPerBar || 2;
+  const countInBeats = countIn ? beatsPerBar : 0;
+  const songStartSec = leadInSec + countInBeats * secPerBeat;
+  const songDurSec = timeline.totalBeats * secPerBeat;
+  const totalSec = songStartSec + songDurSec + tailSec;
+  const totalSamples = Math.max(1, Math.ceil(totalSec * sampleRate));
+
+  const OfflineAC = window.OfflineAudioContext || window.webkitOfflineAudioContext;
+  if (!OfflineAC) {
+    throw new Error('当前浏览器不支持 OfflineAudioContext，无法离线渲染立体声音频');
+  }
+
+  const offlineCtx = new OfflineAC(2, totalSamples, sampleRate);
+  const engine = new ScoreAudioEngine();
+  engine.attachContext(offlineCtx, { masterGainValue: 0.85 });
+
+  // Optional count-in clicks before Beat 0
+  if (countInBeats > 0) {
+    for (let i = 0; i < countInBeats; i++) {
+      engine.triggerWoodblock(leadInSec + i * secPerBeat, i === 0);
+    }
+  }
+
+  // Melody events
+  for (let idx = 0; idx < timeline.soundEvents.length; idx++) {
+    const ev = timeline.soundEvents[idx];
+    if (ev.midi === null) continue;
+    const t = songStartSec + ev.startBeat * secPerBeat;
+    const durSec = ev.durBeats * secPerBeat;
+    const vel = ev.isInterlude ? 0.25 : 0.36;
+    engine.triggerMelodyNote(timbre, ev.midi, ev.graceMidi, t, durSec, vel);
+  }
+
+  // Accompaniment chords
+  if (accompaniment) {
+    for (let bIdx = 0; bIdx < timeline.barBeats.length; bIdx++) {
+      const b = timeline.barBeats[bIdx];
+      const t = songStartSec + b.beat * secPerBeat;
+      engine.triggerAccompChord(b.keyRootMidi, b.chord, t, beatsPerBar * secPerBeat);
+    }
+  }
+
+  // Metronome woodblock
+  if (metronome) {
+    for (let bt = 0; bt < timeline.totalBeats; bt++) {
+      const t = songStartSec + bt * secPerBeat;
+      engine.triggerWoodblock(t, bt % beatsPerBar === 0);
+    }
+  }
+
+  const rendered = await offlineCtx.startRendering();
+
+  // Gentle peak normalization + soft-clip safety so exported MP4 has crisp loudness without clipping
+  let peak = 0;
+  for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
+    const data = rendered.getChannelData(ch);
+    for (let i = 0; i < data.length; i++) {
+      const a = Math.abs(data[i]);
+      if (a > peak) peak = a;
+    }
+  }
+  const targetPeak = 0.89;
+  const gain = peak > 0.01 ? Math.min(2.2, targetPeak / peak) : 1;
+  if (Math.abs(gain - 1) > 0.02) {
+    for (let ch = 0; ch < rendered.numberOfChannels; ch++) {
+      const data = rendered.getChannelData(ch);
+      for (let i = 0; i < data.length; i++) {
+        data[i] = Math.max(-0.98, Math.min(0.98, data[i] * gain));
+      }
+    }
+  }
+
+  return {
+    audioBuffer: rendered,
+    totalSec,
+    songStartSec,
+    songDurSec,
+    countInBeats,
+    leadInSec,
+    tailSec,
+  };
 }
 
 // ============================================================================
