@@ -1,0 +1,204 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>动态简谱播放器 · 韵谱馆</title>
+  <meta name="description" content="交互式动态简谱播放器：实时扫谱游标、跳动节拍弹球、多音色合成（京胡/竹笛/古筝/钢琴）、板眼节拍器、移调变速、单行循环与 WAV 音频导出。" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23b23728'/%3E%3Crect x='5' y='5' width='54' height='54' rx='10' fill='none' stroke='%23fffaf5' stroke-opacity='0.4' stroke-width='2.5'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-size='34' font-family='serif' font-weight='700' fill='%23fffaf5'%3E韵%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="styles/main.css" />
+</head>
+<body>
+  <!-- Sticky Top Transport & Live HUD -->
+  <header class="player-header">
+    <div class="container player-header-inner">
+      <!-- Top Row: Back + Song Title + Switcher + Live Beat/Pitch HUD -->
+      <div class="player-top-row">
+        <div class="player-title-group">
+          <a href="index.html" class="btn btn-sm" title="返回曲库主界面">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
+            <span>曲库</span>
+          </a>
+          <div style="min-width:0;">
+            <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
+              <h1 id="headerSongTitle" class="player-song-title">梨花颂</h1>
+              <span id="keyBadge" class="tag tag-accent">1=A</span>
+              <span id="headerSongSub" class="hidden-mobile" style="font-size:12px;color:var(--fg-muted);">杨乃林曲 · 2/4</span>
+            </div>
+            <div class="player-meta-line">
+              <span id="sectionBadge">第1段（1=A）</span>
+              <span>·</span>
+              <span id="measureBadge" style="font-variant-numeric:tabular-nums;">第 1 / 39 小节</span>
+            </div>
+          </div>
+        </div>
+
+        <div class="hud-group">
+          <!-- Multi-Song Quick Switcher -->
+          <select id="songSwitcher" class="field-select hidden-mobile" aria-label="切换曲目" style="max-width:170px;"></select>
+
+          <!-- Dynamic Beat Indicator -->
+          <div id="beatIndicator" class="hud-pill" title="实时节拍强弱指示"></div>
+
+          <!-- Active Pitch Readout -->
+          <div class="hud-pill hidden-mobile" style="min-width:92px;justify-content:center;font-variant-numeric:tabular-nums;">
+            <span style="color:var(--fg-muted);">音高</span>
+            <span id="pitchReadout" style="font-weight:700;color:var(--primary);">--</span>
+          </div>
+
+          <button id="toggleSettingsBtn" type="button" class="btn btn-sm" aria-expanded="false">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round">
+              <circle cx="12" cy="12" r="3"></circle>
+              <path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 1 1-4 0v-.09A1.65 1.65 0 0 0 9 19.4a1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 1 1 0-4h.09A1.65 1.65 0 0 0 4.6 9a1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33H9a1.65 1.65 0 0 0 1-1.51V3a2 2 0 1 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82V9c.26.6.85 1 1.51 1H21a2 2 0 1 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"></path>
+            </svg>
+            <span class="hidden-mobile">演奏设置</span>
+          </button>
+
+          <button id="themeToggleBtn" type="button" class="btn btn-icon" title="切换日间/夜间主题">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
+          </button>
+        </div>
+      </div>
+
+      <!-- Primary Transport Bar -->
+      <div class="transport-row">
+        <div class="transport-btns">
+          <button id="playBtn" type="button" class="btn btn-primary btn-sm" title="播放 / 暂停 (空格键)">
+            <svg id="playIcon" width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+            <svg id="pauseIcon" style="display:none;" width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="6" y="4" width="4" height="16"></rect><rect x="14" y="4" width="4" height="16"></rect></svg>
+            <span id="playBtnLabel">播放</span>
+          </button>
+          <button id="stopBtn" type="button" class="btn btn-icon" title="停止并回到开头 (R)">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><rect x="5" y="5" width="14" height="14" rx="2"></rect></svg>
+          </button>
+          <button id="prevBarBtn" type="button" class="btn btn-icon" title="上一小节 (←)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="15 18 9 12 15 6"></polyline></svg>
+          </button>
+          <button id="nextBarBtn" type="button" class="btn btn-icon" title="下一小节 (→)">
+            <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><polyline points="9 18 15 12 9 6"></polyline></svg>
+          </button>
+        </div>
+
+        <div class="scrub-wrap">
+          <span id="timeCurrent" class="time-text right">0:00</span>
+          <div id="progressBar" class="progress-bar" role="slider" aria-label="演奏进度">
+            <div id="progressMarkers" class="progress-markers"></div>
+            <div id="progressFill" class="progress-fill" style="width: 0%;"></div>
+            <div id="progressThumb" class="progress-thumb" style="left: 0%;"></div>
+          </div>
+          <span id="timeTotal" class="time-text">0:00</span>
+        </div>
+
+        <div class="bpm-wrap">
+          <span style="color:var(--fg-muted);">速度</span>
+          <input id="bpmSlider" type="range" min="36" max="108" value="58" aria-label="演奏速度 BPM" />
+          <span id="bpmValue" class="bpm-readout">58 BPM</span>
+        </div>
+      </div>
+
+      <!-- Collapsible Advanced Settings -->
+      <div id="settingsPanel" class="settings-panel hidden">
+        <label class="field-group">
+          <span class="field-label">演奏结构</span>
+          <select id="modeSelect" class="field-select"></select>
+        </label>
+        <label class="field-group">
+          <span class="field-label">主旋律音色</span>
+          <select id="timbreSelect" class="field-select"></select>
+        </label>
+        <label class="field-group">
+          <span class="field-label">调性移调</span>
+          <select id="transposeSelect" class="field-select"></select>
+        </label>
+        <div class="field-group">
+          <span class="field-label">跟练辅助与导出</span>
+          <div class="toggle-row">
+            <button id="metroToggle" type="button" class="btn btn-sm">板眼</button>
+            <button id="accompToggle" type="button" class="btn btn-sm active">轻伴奏</button>
+            <button id="ballToggle" type="button" class="btn btn-sm active">弹球</button>
+            <button id="countInToggle" type="button" class="btn btn-sm">预备拍</button>
+            <button id="kbdToggle" type="button" class="btn btn-sm">键盘</button>
+            <button id="exportWavBtn" type="button" class="btn btn-sm">导出WAV</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- Live Karaoke Phrase Strip -->
+      <div class="karaoke-bar">
+        <div id="liveLyricStrip" class="karaoke-text">点击「播放」或直接点击谱面任意音符开始动态演奏</div>
+        <div id="loopNotice" class="loop-badge hidden">
+          <span id="loopLabel">单行循环中</span>
+          <button id="clearLoopBtn" type="button" style="background:none;border:none;color:inherit;text-decoration:underline;cursor:pointer;font-weight:700;padding:0;">取消</button>
+        </div>
+      </div>
+
+      <!-- Fallback Native Audio Bar (auto-revealed only if Web Audio is blocked) -->
+      <div id="fallbackAudioBar" class="fallback-bar hidden">
+        <span id="fallbackAudioMsg">已切换兼容音频轨同步播放：</span>
+        <audio id="fallbackAudioEl" controls></audio>
+      </div>
+    </div>
+  </header>
+
+  <!-- Main Score Sheet Container -->
+  <main class="container player-main">
+    <section class="sheet-header-card">
+      <div class="sheet-header-top">
+        <div class="sheet-key-time">
+          <span id="sheetKeyLabel">1=A–B♭</span>
+          <div class="time-sig">
+            <span id="sheetTimeNum">2</span>
+            <span class="time-sig-bar"></span>
+            <span id="sheetTimeDen">4</span>
+          </div>
+        </div>
+        <div class="sheet-title-center">
+          <h2 id="sheetTitle">梨花颂</h2>
+          <p id="sheetSubtitle">京歌 · 《大唐贵妃》主题曲</p>
+        </div>
+        <div class="sheet-credits">
+          <div id="sheetComposer">杨乃林 曲</div>
+          <div id="sheetLyricist" style="font-size:12px;opacity:0.85;">翁思再 词</div>
+        </div>
+      </div>
+      <div class="sheet-prelude-row">
+        <div style="display:flex;align-items:center;gap:8px;overflow:hidden;">
+          <span id="sheetPreludeLabel" style="font-weight:600;color:var(--fg);flex-shrink:0;">前奏</span>
+          <span class="prelude-dots">• • • • • • • • • • • • • • • • • •</span>
+        </div>
+        <span style="flex-shrink:0;">点击任意音符跳转 · 每行右上角可循环精练</span>
+      </div>
+    </section>
+
+    <!-- All Score Systems Rendered Dynamically -->
+    <section id="scoreContainer" class="score-lines" aria-label="动态简谱乐谱区"></section>
+
+    <!-- Optional Live Piano Keyboard -->
+    <section id="keyboardPanel" class="panel-card hidden" aria-label="实时音高键盘对照">
+      <div class="panel-head">
+        <span>实时音高键盘对照（可点击琴键试音）</span>
+        <span id="kbdNoteInfo" style="font-family:var(--font-mono);color:var(--primary);font-weight:700;">--</span>
+      </div>
+      <div class="line-scroll">
+        <svg id="pianoSvg" viewBox="0 0 760 104" style="width:100%;min-width:520px;height:auto;display:block;"></svg>
+      </div>
+    </section>
+
+    <!-- Practice Notes Card -->
+    <section id="practiceNotesCard" class="panel-card hidden">
+      <div class="panel-head" style="margin-bottom:4px;">
+        <span style="font-weight:600;color:var(--fg);">演唱与演奏要点</span>
+      </div>
+      <p id="practiceNotesText" style="margin:0;font-size:13px;color:var(--fg-muted);line-height:1.7;"></p>
+    </section>
+  </main>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div>快捷键：<kbd>Space</kbd> 播放/暂停 · <kbd>←</kbd>/<kbd>→</kbd> 切换小节 · <kbd>[</kbd>/<kbd>]</kbd> 调节速度 · <kbd>R</kbd> 回到开头</div>
+    </div>
+  </footer>
+
+  <script type="module" src="js/engine/player-app.js"></script>
+</body>
+</html>

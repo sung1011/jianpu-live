@@ -1,0 +1,141 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>韵谱 · 动态简谱馆 — 多曲目交互式动态简谱演奏与跟练平台</title>
+  <meta name="description" content="韵谱 · 动态简谱馆（Jianpu Live）：支持高精度矢量简谱排版、60fps 实时扫谱游标与弹球、多音色合成（京胡/竹笛/古筝/钢琴）、移调变速、单行循环与 WAV 导出的多曲目动态简谱平台。" />
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='14' fill='%23b23728'/%3E%3Crect x='5' y='5' width='54' height='54' rx='10' fill='none' stroke='%23fffaf5' stroke-opacity='0.4' stroke-width='2.5'/%3E%3Ctext x='32' y='44' text-anchor='middle' font-size='34' font-family='serif' font-weight='700' fill='%23fffaf5'%3E韵%3C/text%3E%3C/svg%3E" />
+  <link rel="stylesheet" href="styles/main.css" />
+</head>
+<body>
+  <!-- Top Navigation -->
+  <header class="site-nav">
+    <div class="container site-nav-inner">
+      <a href="index.html" class="brand-link">
+        <span class="seal-mark" aria-hidden="true">韵</span>
+        <div>
+          <div class="brand-title">韵谱 · 动态简谱馆</div>
+          <div class="brand-sub">Jianpu Live</div>
+        </div>
+      </a>
+      <nav class="nav-actions" aria-label="站点导航">
+        <button id="themeToggleBtn" type="button" class="btn btn-sm">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="5"></circle><line x1="12" y1="1" x2="12" y2="3"></line><line x1="12" y1="21" x2="12" y2="23"></line><line x1="4.22" y1="4.22" x2="5.64" y2="5.64"></line><line x1="18.36" y1="18.36" x2="19.78" y2="19.78"></line><line x1="1" y1="12" x2="3" y2="12"></line><line x1="21" y1="12" x2="23" y2="12"></line><line x1="4.22" y1="19.78" x2="5.64" y2="18.36"></line><line x1="18.36" y1="5.64" x2="19.78" y2="4.22"></line></svg>
+          <span data-theme-label>墨韵夜间</span>
+        </button>
+        <a href="https://github.com/sung1011/jianpu-live" target="_blank" rel="noopener noreferrer" class="btn btn-sm">
+          <svg width="14" height="14" viewBox="0 0 24 24" fill="currentColor"><path d="M12 .5C5.65.5.5 5.65.5 12c0 5.09 3.29 9.41 7.86 10.94.58.11.79-.25.79-.56v-2.16c-3.2.7-3.87-1.36-3.87-1.36-.52-1.33-1.28-1.69-1.28-1.69-1.05-.71.08-.7.08-.7 1.16.08 1.77 1.19 1.77 1.19 1.03 1.77 2.71 1.26 3.37.96.1-.75.4-1.26.73-1.55-2.55-.29-5.24-1.28-5.24-5.69 0-1.26.45-2.29 1.19-3.09-.12-.29-.52-1.46.11-3.05 0 0 .97-.31 3.18 1.18a11.08 11.08 0 0 1 5.79 0c2.21-1.49 3.18-1.18 3.18-1.18.63 1.59.23 2.76.11 3.05.74.8 1.19 1.83 1.19 3.09 0 4.42-2.69 5.39-5.26 5.68.42.36.79 1.06.79 2.14v3.17c0 .31.21.67.8.56A11.51 11.51 0 0 0 23.5 12C23.5 5.65 18.35.5 12 .5z"/></svg>
+          <span class="hidden-mobile">GitHub</span>
+        </a>
+      </nav>
+    </div>
+  </header>
+
+  <main class="container">
+    <!-- Editorial Hero -->
+    <section class="hero">
+      <div class="hero-card">
+        <div class="hero-copy">
+          <div class="hero-eyebrow">INTERACTIVE JIANPU ARCHIVE</div>
+          <h1 class="hero-heading">看得见节拍的动态简谱馆</h1>
+          <p class="hero-desc">
+            每一首曲谱都经过逐小节拍数校对与矢量简谱精排。支持 60fps 实时扫谱游标、跳动音符球、京胡/竹笛/古筝/钢琴四音色合成、自由移调变速、单行循环精练与一键导出 WAV 音频。
+          </p>
+          <div class="hero-meta-list">
+            <span class="hero-meta-item"><span class="hero-meta-dot"></span><span id="libraryCount">已收录 1 首动态简谱</span></span>
+            <span class="hero-meta-item"><span class="hero-meta-dot"></span>纯前端本地合成 · 无需登录</span>
+            <span class="hero-meta-item"><span class="hero-meta-dot"></span>模块化曲库 · 持续更新</span>
+          </div>
+        </div>
+        <div class="hero-visual">
+          <div class="hero-motif-box">
+            <div class="hero-motif-caption">
+              <span class="serif" style="font-weight:700;color:var(--fg);">精选乐句 · 《梨花颂》</span>
+              <span>1=A · 2/4</span>
+            </div>
+            <div id="heroMotifMount"></div>
+          </div>
+          <a href="player.html?song=lihuasong" class="btn btn-primary">
+            <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
+            <span>立即打开《梨花颂》动态谱</span>
+          </a>
+        </div>
+      </div>
+    </section>
+
+    <!-- Search & Category Filter Bar -->
+    <section aria-label="曲库筛选">
+      <div class="library-toolbar">
+        <div id="filterTabs" class="filter-tabs" role="tablist" aria-label="曲目分类"></div>
+        <div class="search-wrap">
+          <svg class="search-icon" width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><circle cx="11" cy="11" r="8"></circle><line x1="21" y1="21" x2="16.65" y2="16.65"></line></svg>
+          <input id="songSearchInput" type="search" class="search-input" placeholder="搜索曲名、词曲作者或歌词…" aria-label="搜索曲目" />
+        </div>
+      </div>
+
+      <!-- Song Library Grid -->
+      <div id="songGrid" class="song-grid"></div>
+    </section>
+  </main>
+
+  <!-- Add New Song Schema Guide Modal -->
+  <div id="schemaModal" class="modal-backdrop hidden" role="dialog" aria-modal="true" aria-labelledby="schemaModalTitle">
+    <div class="modal-card">
+      <div class="modal-header">
+        <h2 id="schemaModalTitle" class="serif" style="margin:0;font-size:19px;">新增曲目数据结构说明</h2>
+        <button id="closeSchemaModalBtn" type="button" class="btn btn-sm">关闭</button>
+      </div>
+      <p style="margin:0;color:var(--fg-muted);font-size:13px;">
+        新建 <span class="code-chip">songs/my-song.js</span> 并在 <span class="code-chip">songs/index.js</span> 注册即可上线，随后运行 <span class="code-chip">node scripts/validate-songs.mjs</span> 自动核对全曲每小节拍数。
+      </p>
+      <pre class="modal-code">export default {
+  id: 'my-song',
+  title: '曲名',
+  subtitle: '体裁 · 出处',
+  composer: '作曲',
+  lyricist: '作词',
+  category: '古典民乐',
+  keyDisplay: '1=G',
+  baseRootMidi: 67, // 1=G4 (C4=60, D4=62, F4=65, G4=67, A4=69)
+  timeSignature: { beats: 4, beatValue: 4 },
+  defaultBpm: 72,
+  defaultTimbre: 'dizi', // jinghu | dizi | guzheng | piano
+  modes: [
+    {
+      id: 'full',
+      label: '完整演奏',
+      sections: [{ name: '全曲', branch: 'v1', keyOffset: 0, bars: [[1, 16]] }]
+    }
+  ],
+  lines: [
+    {
+      label: '第1行',
+      bars: [
+        {
+          id: 1,
+          chord: [0, 4, 7],
+          notes: [
+            { p: '5', oct: 0, d: 1, u: 0, ly: '词' },
+            { p: '3', oct: 0, d: 0.5, u: 1 },
+            { p: '2', oct: 0, d: 0.5, u: 1 },
+            { p: '1', oct: 0, d: 2, u: 0 },
+          ],
+          slurs: [[1, 2]]
+        }
+      ]
+    }
+  ]
+};</pre>
+    </div>
+  </div>
+
+  <footer class="site-footer">
+    <div class="container">
+      <div>韵谱 · 动态简谱馆（Jianpu Live） · 开源部署于 GitHub Pages</div>
+    </div>
+  </footer>
+
+  <script type="module" src="js/home-app.js"></script>
+</body>
+</html>

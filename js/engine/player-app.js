@@ -1,0 +1,1009 @@
+// ============================================================================
+// Generic Multi-Song Dynamic Jianpu Player Controller
+// ============================================================================
+
+import { SONG_CATALOG, loadSongById } from '../../songs/index.js';
+import {
+  SOLFEGE_NAME,
+  keyNameFromRoot,
+  compileSongTimeline,
+} from './music-theory.js';
+import { renderSongScore, renderPianoKeyboard } from './score-renderer.js';
+import {
+  ScoreAudioEngine,
+  TIMBRE_OPTIONS,
+  synthesizeTimelineWavBlob,
+} from './audio-engine.js';
+import { initTheme } from '../theme.js';
+
+const HISTORY_KEY = 'jianpu_live_recent';
+
+function recordPracticeHistory(songId) {
+  try {
+    const raw = localStorage.getItem(HISTORY_KEY);
+    const map = raw ? JSON.parse(raw) : {};
+    map[songId] = Date.now();
+    localStorage.setItem(HISTORY_KEY, JSON.stringify(map));
+  } catch (_) {}
+}
+
+function formatTime(sec) {
+  const s = Math.max(0, Math.floor(sec));
+  const m = Math.floor(s / 60);
+  const r = s % 60;
+  return `${m}:${r < 10 ? '0' : ''}${r}`;
+}
+
+function wallNowSec() {
+  return performance.now() / 1000;
+}
+
+async function bootPlayer() {
+  initTheme(document.getElementById('themeToggleBtn'));
+
+  const params = new URLSearchParams(window.location.search);
+  const requestedId = params.get('song') || SONG_CATALOG[0].id;
+  const song = await loadSongById(requestedId);
+  recordPracticeHistory(song.id);
+
+  // Update page title & meta
+  document.title = `《${song.title}》动态简谱 · 韵谱馆`;
+
+  // Populate Song Switcher dropdown in header
+  const songSwitcher = document.getElementById('songSwitcher');
+  if (songSwitcher) {
+    songSwitcher.innerHTML = SONG_CATALOG.map(
+      (item) => `<option value="${item.id}" ${item.id === song.id ? 'selected' : ''}>《${item.title}》· ${item.composer}</option>`
+    ).join('');
+    songSwitcher.addEventListener('change', (e) => {
+      const nextId = e.target.value;
+      if (nextId !== song.id) {
+        window.location.href = `player.html?song=${encodeURIComponent(nextId)}`;
+      }
+    });
+  }
+
+  // Populate static song metadata on page
+  document.getElementById('headerSongTitle').textContent = song.title;
+  document.getElementById('headerSongSub').textContent = `${song.composer}曲 · ${song.timeSignature.beats}/${song.timeSignature.beatValue}`;
+  document.getElementById('sheetTitle').textContent = song.title;
+  document.getElementById('sheetSubtitle').textContent = song.subtitle || '';
+  document.getElementById('sheetComposer').textContent = `${song.composer} 曲`;
+  document.getElementById('sheetLyricist').textContent = song.lyricist ? `${song.lyricist} 词` : '';
+  document.getElementById('sheetTimeNum').textContent = String(song.timeSignature.beats);
+  document.getElementById('sheetTimeDen').textContent = String(song.timeSignature.beatValue);
+  document.getElementById('sheetPreludeLabel').textContent = song.preludeText || '前奏';
+
+  const notesCard = document.getElementById('practiceNotesCard');
+  if (song.notesHint && notesCard) {
+    document.getElementById('practiceNotesText').textContent = song.notesHint;
+    notesCard.classList.remove('hidden');
+  }
+
+  // Build dynamic beat indicator dots based on song's time signature (2/4, 3/4, 4/4, etc.)
+  const beatHud = document.getElementById('beatIndicator');
+  const beatCount = song.timeSignature.beats || 2;
+  const beatLabels = song.beatLabels || (beatCount === 2 ? ['板', '眼'] : Array.from({ length: beatCount }, (_, i) => String(i + 1)));
+  beatHud.innerHTML = '';
+  const beatDotEls = [];
+  for (let i = 0; i < beatCount; i++) {
+    const lbl = document.createElement('span');
+    lbl.style.color = 'var(--fg-muted)';
+    if (i > 0) lbl.style.marginLeft = '4px';
+    lbl.textContent = beatLabels[i] || String(i + 1);
+    const dot = document.createElement('span');
+    dot.className = `beat-dot ${i === 0 ? '' : 'weak'}`;
+    beatHud.appendChild(lbl);
+    beatHud.appendChild(dot);
+    beatDotEls.push(dot);
+  }
+
+  // Populate settings selects from song schema
+  const modeSelect = document.getElementById('modeSelect');
+  modeSelect.innerHTML = song.modes.map((m) => `<option value="${m.id}">${m.label}</option>`).join('');
+
+  const timbreSelect = document.getElementById('timbreSelect');
+  timbreSelect.innerHTML = TIMBRE_OPTIONS.map(
+    (t) => `<option value="${t.id}" ${t.id === (song.defaultTimbre || 'jinghu') ? 'selected' : ''}>${t.label}</option>`
+  ).join('');
+
+  const transposeSelect = document.getElementById('transposeSelect');
+  const transposePresets = song.transposePresets || [
+    { value: 0, label: `原谱调性（${song.keyDisplay}）` },
+    { value: -2, label: '降2半音（全音）' },
+    { value: 2, label: '升2半音（全音）' },
+    { value: -12, label: '低八度（降12半音）' },
+  ];
+  transposeSelect.innerHTML = transposePresets.map((p) => `<option value="${p.value}">${p.label}</option>`).join('');
+
+  const bpmSlider = document.getElementById('bpmSlider');
+  const [minBpm, maxBpm] = song.bpmRange || [40, 120];
+  bpmSlider.min = String(minBpm);
+  bpmSlider.max = String(maxBpm);
+  bpmSlider.value = String(song.defaultBpm || 60);
+  document.getElementById('bpmValue').textContent = `${song.defaultBpm || 60} BPM`;
+
+  // State
+  const state = {
+    mode: song.modes[0].id,
+    timbre: song.defaultTimbre || 'jinghu',
+    transpose: 0,
+    bpm: song.defaultBpm || 60,
+    metronome: false,
+    accompaniment: true,
+    showBall: true,
+    countIn: false,
+    showKeyboard: false,
+    loopLineIdx: null,
+    isPlaying: false,
+    currentBeat: 0,
+  };
+
+  const audio = new ScoreAudioEngine();
+  let timeline = compileSongTimeline(song, state.mode, state.transpose);
+
+  // Playback engine internals
+  let schedulerTimer = null;
+  let fallbackCheckTimer = null;
+  let rafId = null;
+  let anchorWallTime = 0;
+  let anchorBeat = 0;
+  let countInUntilWall = 0;
+  let nextSoundIdx = 0;
+  let nextBarIdx = 0;
+  let nextMetroBeat = 0;
+
+  let usingFallbackAudio = false;
+  let fallbackBlobUrl = null;
+  let fallbackSignature = '';
+
+  let activeStepIdx = -1;
+  let activeLineIdx = -1;
+  let activeBranch = 'v1';
+  let lastLyricEl = null;
+  let lastNoteEl = null;
+
+  // Render SVG Score & Live Keyboard
+  const { noteGeom, lineUIs } = renderSongScore(song, document.getElementById('scoreContainer'), {
+    onNoteClick: (domKey) => seekToDomKey(domKey),
+    onToggleLoop: (lineIdx) => toggleLineLoop(lineIdx),
+  });
+
+  const keyboard = renderPianoKeyboard(document.getElementById('pianoSvg'), {
+    minMidi: 57,
+    maxMidi: 81,
+    onKeyClick: (midi) => {
+      keyboard.highlight(midi, document.getElementById('kbdNoteInfo'));
+      const ctx = audio.ensureContext();
+      if (ctx && ctx.state === 'running') {
+        try { audio.triggerMelodyNote(state.timbre, midi, null, ctx.currentTime + 0.01, 0.55, 0.34); } catch (_) {}
+      }
+    },
+  });
+
+  audio.onResumeCallback = () => {
+    if (state.isPlaying && !usingFallbackAudio) {
+      syncSchedulerIndices(getNowBeat());
+    }
+  };
+
+  function rebuildTimeline() {
+    timeline = compileSongTimeline(song, state.mode, state.transpose);
+    renderProgressMarkers();
+    updateTimeDisplays();
+    updateSheetKeyDisplay();
+  }
+
+  function getLoopBounds() {
+    if (state.loopLineIdx === null) return null;
+    const runs = [];
+    let cur = null;
+    timeline.steps.forEach((st) => {
+      if (st.lineIdx === state.loopLineIdx) {
+        if (!cur || st.secIdx !== cur.secIdx) {
+          cur = { startBeat: st.startBeat, endBeat: st.endBeat, secIdx: st.secIdx };
+          runs.push(cur);
+        } else {
+          cur.endBeat = st.endBeat;
+        }
+      }
+    });
+    if (!runs.length) return null;
+    for (const r of runs) {
+      if (state.currentBeat >= r.startBeat - 0.01 && state.currentBeat <= r.endBeat + 0.01) return r;
+    }
+    return runs[0];
+  }
+
+  function getNowBeat() {
+    if (!state.isPlaying) return state.currentBeat;
+    const audioEl = document.getElementById('fallbackAudioEl');
+    if (usingFallbackAudio && audioEl && !audioEl.paused && !isNaN(audioEl.currentTime)) {
+      return Math.max(0, audioEl.currentTime * (state.bpm / 60));
+    }
+    const nowW = wallNowSec();
+    if (nowW < countInUntilWall) return anchorBeat;
+    return anchorBeat + (nowW - anchorWallTime) * (state.bpm / 60);
+  }
+
+  function syncSchedulerIndices(fromBeat) {
+    nextSoundIdx = timeline.soundEvents.findIndex((ev) => ev.startBeat >= fromBeat - 0.001);
+    if (nextSoundIdx === -1) nextSoundIdx = timeline.soundEvents.length;
+    nextBarIdx = timeline.barBeats.findIndex((b) => b.beat >= fromBeat - 0.001);
+    if (nextBarIdx === -1) nextBarIdx = timeline.barBeats.length;
+    nextMetroBeat = Math.ceil(fromBeat - 0.001);
+  }
+
+  function getFallbackSig() {
+    return `${song.id}|${state.mode}|${state.timbre}|${state.transpose}|${state.bpm}|${state.accompaniment}|${state.metronome}`;
+  }
+
+  function invalidateFallbackAudio() {
+    const audioEl = document.getElementById('fallbackAudioEl');
+    if (audioEl && !audioEl.paused) {
+      try { audioEl.pause(); } catch (_) {}
+    }
+    fallbackSignature = '';
+  }
+
+  function activateFallbackAudio(seekBeat, autoPlay = true) {
+    try {
+      const bar = document.getElementById('fallbackAudioBar');
+      const audioEl = document.getElementById('fallbackAudioEl');
+      const msg = document.getElementById('fallbackAudioMsg');
+      const sig = getFallbackSig();
+      if (sig !== fallbackSignature || !fallbackBlobUrl) {
+        if (fallbackBlobUrl) {
+          try { URL.revokeObjectURL(fallbackBlobUrl); } catch (_) {}
+        }
+        const wavBlob = synthesizeTimelineWavBlob(timeline, {
+          bpm: state.bpm,
+          timbre: state.timbre,
+          accompaniment: state.accompaniment,
+          metronome: state.metronome,
+        });
+        fallbackBlobUrl = URL.createObjectURL(wavBlob);
+        fallbackSignature = sig;
+        audioEl.src = fallbackBlobUrl;
+      }
+      usingFallbackAudio = true;
+      bar.classList.remove('hidden');
+      try { audioEl.currentTime = Math.max(0, seekBeat * (60 / state.bpm)); } catch (_) {}
+      if (autoPlay) {
+        const p = audioEl.play();
+        if (p && typeof p.then === 'function') {
+          p.then(() => {
+            msg.textContent = '已切换兼容音频轨同步播放：';
+          }).catch(() => {
+            msg.textContent = '当前环境限制自动发声（游标已运行），请点击右侧播放器 ▶ 出声：';
+          });
+        }
+      }
+    } catch (_) {}
+  }
+
+  function startPlayback(useCountIn = false) {
+    const ctx = audio.ensureContext();
+    const audioStartTime = ctx ? ctx.currentTime : 0;
+
+    const loopBounds = getLoopBounds();
+    if (loopBounds) {
+      if (state.currentBeat < loopBounds.startBeat || state.currentBeat >= loopBounds.endBeat - 0.01) {
+        state.currentBeat = loopBounds.startBeat;
+      }
+    } else if (state.currentBeat >= timeline.totalBeats - 0.02) {
+      state.currentBeat = 0;
+    }
+
+    const secPerBeat = 60 / state.bpm;
+    const nowW = wallNowSec() + 0.03;
+
+    if (useCountIn && state.countIn && state.currentBeat < 0.01) {
+      if (ctx && ctx.state === 'running') {
+        for (let b = 0; b < timeline.beatsPerBar; b++) {
+          try { audio.triggerWoodblock(ctx.currentTime + 0.03 + b * secPerBeat, b === 0); } catch (_) {}
+        }
+      }
+      countInUntilWall = nowW + timeline.beatsPerBar * secPerBeat;
+      anchorWallTime = countInUntilWall;
+    } else {
+      countInUntilWall = 0;
+      anchorWallTime = nowW;
+    }
+
+    anchorBeat = state.currentBeat;
+    syncSchedulerIndices(anchorBeat);
+
+    state.isPlaying = true;
+    updatePlayButtonUI();
+
+    clearInterval(schedulerTimer);
+    clearTimeout(fallbackCheckTimer);
+
+    if (usingFallbackAudio || !ctx) {
+      activateFallbackAudio(state.currentBeat, true);
+    } else {
+      runScheduler();
+      schedulerTimer = setInterval(runScheduler, 25);
+      fallbackCheckTimer = setTimeout(() => {
+        if (!state.isPlaying || usingFallbackAudio) return;
+        const stuck = !audio.ctx || audio.ctx.state !== 'running' || (audio.ctx.currentTime <= audioStartTime + 0.01);
+        if (stuck) {
+          clearInterval(schedulerTimer);
+          activateFallbackAudio(getNowBeat(), true);
+        }
+      }, 280);
+    }
+
+    cancelAnimationFrame(rafId);
+    rafId = requestAnimationFrame(animationLoop);
+  }
+
+  function pausePlayback() {
+    if (!state.isPlaying) return;
+    state.currentBeat = Math.min(timeline.totalBeats, Math.max(0, getNowBeat()));
+    state.isPlaying = false;
+    clearInterval(schedulerTimer);
+    clearTimeout(fallbackCheckTimer);
+    cancelAnimationFrame(rafId);
+    const audioEl = document.getElementById('fallbackAudioEl');
+    if (audioEl && !audioEl.paused) {
+      try { audioEl.pause(); } catch (_) {}
+    }
+    updatePlayButtonUI();
+    renderVisualAtBeat(state.currentBeat, false);
+  }
+
+  function stopPlayback() {
+    state.isPlaying = false;
+    clearInterval(schedulerTimer);
+    clearTimeout(fallbackCheckTimer);
+    cancelAnimationFrame(rafId);
+    const audioEl = document.getElementById('fallbackAudioEl');
+    if (audioEl) {
+      try { audioEl.pause(); audioEl.currentTime = 0; } catch (_) {}
+    }
+    const loopBounds = getLoopBounds();
+    state.currentBeat = loopBounds ? loopBounds.startBeat : 0;
+    clearAllHighlights();
+    updatePlayButtonUI();
+    renderVisualAtBeat(state.currentBeat, false);
+  }
+
+  function seekToBeat(beat, autoPlay = null) {
+    const clamped = Math.max(0, Math.min(timeline.totalBeats - 0.01, beat));
+    const wasPlaying = state.isPlaying;
+    if (wasPlaying) {
+      clearInterval(schedulerTimer);
+      clearTimeout(fallbackCheckTimer);
+      cancelAnimationFrame(rafId);
+      state.isPlaying = false;
+      const audioEl = document.getElementById('fallbackAudioEl');
+      if (audioEl && !audioEl.paused) {
+        try { audioEl.pause(); } catch (_) {}
+      }
+    }
+    state.currentBeat = clamped;
+    renderVisualAtBeat(clamped, true);
+    if (autoPlay === true || (autoPlay === null && wasPlaying)) {
+      startPlayback(false);
+    }
+  }
+
+  function seekToDomKey(domKey) {
+    const matches = timeline.steps.filter((st) => st.domKey === domKey);
+    if (!matches.length) {
+      const isV2 = domKey.includes('_v2_');
+      const isV1 = domKey.includes('_v1_');
+      if ((isV2 || isV1) && song.modes.length > 0) {
+        state.mode = song.modes[0].id;
+        modeSelect.value = state.mode;
+        rebuildTimeline();
+        const m2 = timeline.steps.find((st) => st.domKey === domKey);
+        if (m2) {
+          state.loopLineIdx = null;
+          updateLoopUI();
+          seekToBeat(m2.startBeat, true);
+        }
+      }
+      return;
+    }
+    let chosen = matches[0];
+    if (matches.length > 1) {
+      const curStep = timeline.steps[activeStepIdx];
+      if (curStep) {
+        const sameSec = matches.find((m) => m.secIdx === curStep.secIdx);
+        if (sameSec) chosen = sameSec;
+      }
+    }
+    if (state.loopLineIdx !== null && chosen.lineIdx !== state.loopLineIdx) {
+      state.loopLineIdx = null;
+      updateLoopUI();
+    }
+    seekToBeat(chosen.startBeat, true);
+  }
+
+  function runScheduler() {
+    if (!state.isPlaying || usingFallbackAudio || !audio.ctx || audio.ctx.state !== 'running') return;
+    const lookAheadSec = 0.16;
+    const secPerBeat = 60 / state.bpm;
+    const nowBeat = getNowBeat();
+    const audioNow = audio.ctx.currentTime;
+    const loopBounds = getLoopBounds();
+    const maxScheduleBeat = loopBounds ? loopBounds.endBeat : timeline.totalBeats;
+    const horizonBeat = nowBeat + lookAheadSec / secPerBeat;
+
+    while (nextSoundIdx < timeline.soundEvents.length) {
+      const ev = timeline.soundEvents[nextSoundIdx];
+      if (ev.startBeat >= maxScheduleBeat - 0.001) break;
+      if (ev.startBeat > horizonBeat) break;
+      const deltaSec = (ev.startBeat - nowBeat) * secPerBeat;
+      if (deltaSec >= -0.05) {
+        const durSec = Math.min(ev.durBeats, maxScheduleBeat - ev.startBeat) * secPerBeat;
+        const vel = ev.isInterlude ? 0.27 : 0.38;
+        try {
+          audio.triggerMelodyNote(state.timbre, ev.midi, ev.graceMidi, audioNow + Math.max(0.002, deltaSec), durSec, vel);
+        } catch (_) {}
+      }
+      nextSoundIdx++;
+    }
+
+    while (nextBarIdx < timeline.barBeats.length) {
+      const b = timeline.barBeats[nextBarIdx];
+      if (b.beat >= maxScheduleBeat - 0.001) break;
+      if (b.beat > horizonBeat) break;
+      const deltaSec = (b.beat - nowBeat) * secPerBeat;
+      if (state.accompaniment && deltaSec >= -0.05) {
+        try {
+          audio.triggerAccompChord(b.keyRootMidi, b.chord, audioNow + Math.max(0.002, deltaSec), timeline.beatsPerBar * secPerBeat);
+        } catch (_) {}
+      }
+      nextBarIdx++;
+    }
+
+    while (nextMetroBeat < maxScheduleBeat - 0.001) {
+      if (nextMetroBeat > horizonBeat) break;
+      const deltaSec = (nextMetroBeat - nowBeat) * secPerBeat;
+      if (state.metronome && deltaSec >= -0.05) {
+        const isStrong = (nextMetroBeat % timeline.beatsPerBar) === 0;
+        try {
+          audio.triggerWoodblock(audioNow + Math.max(0.002, deltaSec), isStrong);
+        } catch (_) {}
+      }
+      nextMetroBeat++;
+    }
+  }
+
+  function animationLoop() {
+    if (!state.isPlaying) return;
+    let nowBeat = getNowBeat();
+    const loopBounds = getLoopBounds();
+
+    if (loopBounds && nowBeat >= loopBounds.endBeat - 0.002) {
+      anchorBeat = loopBounds.startBeat;
+      anchorWallTime = wallNowSec();
+      nowBeat = loopBounds.startBeat;
+      syncSchedulerIndices(anchorBeat);
+      const audioEl = document.getElementById('fallbackAudioEl');
+      if (usingFallbackAudio && audioEl && !audioEl.paused) {
+        try { audioEl.currentTime = loopBounds.startBeat * (60 / state.bpm); } catch (_) {}
+      }
+    }
+
+    if (!loopBounds && nowBeat >= timeline.totalBeats) {
+      state.currentBeat = timeline.totalBeats;
+      state.isPlaying = false;
+      clearInterval(schedulerTimer);
+      clearTimeout(fallbackCheckTimer);
+      const audioEl = document.getElementById('fallbackAudioEl');
+      if (audioEl && !audioEl.paused) {
+        try { audioEl.pause(); } catch (_) {}
+      }
+      updatePlayButtonUI();
+      renderVisualAtBeat(timeline.totalBeats, false);
+      return;
+    }
+
+    const displayBeat = loopBounds
+      ? Math.min(loopBounds.endBeat - 0.001, Math.max(loopBounds.startBeat, nowBeat))
+      : Math.min(timeline.totalBeats, Math.max(0, nowBeat));
+
+    state.currentBeat = displayBeat;
+    renderVisualAtBeat(displayBeat, true);
+    rafId = requestAnimationFrame(animationLoop);
+  }
+
+  function clearAllHighlights() {
+    noteGeom.forEach((g) => {
+      g.el.classList.remove('note-is-active');
+      const dash = g.el.querySelector('[data-is-dash="1"]');
+      if (dash) dash.setAttribute('stroke', 'var(--fg)');
+      if (g.lyricEl) g.lyricEl.classList.remove('lyric-is-active');
+    });
+    lineUIs.forEach((ui) => {
+      ui.card.classList.remove('is-playing-line');
+      ui.cursorLine.setAttribute('visibility', 'hidden');
+      ui.cursorBand.setAttribute('visibility', 'hidden');
+      ui.ball.setAttribute('visibility', 'hidden');
+    });
+    activeStepIdx = -1;
+    activeLineIdx = -1;
+    lastLyricEl = null;
+    lastNoteEl = null;
+    keyboard.highlight(null, document.getElementById('kbdNoteInfo'));
+    updateBeatDots(-1);
+  }
+
+  function findStepAtBeat(beat) {
+    const steps = timeline.steps;
+    if (!steps.length) return -1;
+    let lo = 0;
+    let hi = steps.length - 1;
+    while (lo <= hi) {
+      const mid = (lo + hi) >> 1;
+      if (beat < steps[mid].startBeat) hi = mid - 1;
+      else if (beat >= steps[mid].endBeat) lo = mid + 1;
+      else return mid;
+    }
+    return Math.min(steps.length - 1, Math.max(0, lo));
+  }
+
+  function updateBeatDots(beatInBar) {
+    beatDotEls.forEach((dot, i) => {
+      dot.classList.remove('lit-strong', 'lit-weak');
+      if (i === beatInBar) {
+        dot.classList.add(i === 0 ? 'lit-strong' : 'lit-weak');
+      }
+    });
+  }
+
+  function updateLiveLyricStrip(step, idx) {
+    const strip = document.getElementById('liveLyricStrip');
+    const lineLyricSteps = timeline.steps.filter((s) => s.lineIdx === step.lineIdx && s.secIdx === step.secIdx && s.ly);
+    if (!lineLyricSteps.length) {
+      strip.textContent = step.isInterlude ? `（${step.branch === 'v2' ? '2段长音过门' : '1段过门'}）` : '';
+      return;
+    }
+    let activeLyricStep = null;
+    for (const ls of lineLyricSteps) {
+      if (ls.stepIdx <= idx) activeLyricStep = ls;
+    }
+    const prefix = step.isInterlude
+      ? `<span class="tag tag-accent" style="margin-right:8px;">${step.branch === 'v1' ? '过门' : '延音'}</span>`
+      : '';
+    const html = lineLyricSteps.map((ls) => {
+      const isCur = activeLyricStep && ls.stepIdx === activeLyricStep.stepIdx && !step.isInterlude;
+      const isPast = ls.stepIdx < idx && !isCur;
+      if (isCur) {
+        return `<span style="color: var(--primary); font-weight: 700; display: inline-block; transform: scale(1.08);">${ls.ly}</span>`;
+      }
+      if (isPast) {
+        return `<span style="color: var(--fg); opacity: 0.72;">${ls.ly}</span>`;
+      }
+      return `<span style="color: var(--fg-faint);">${ls.ly}</span>`;
+    }).join(' ');
+    strip.innerHTML = prefix + html;
+  }
+
+  function renderVisualAtBeat(beat, allowAutoScroll) {
+    const pct = timeline.totalBeats > 0 ? Math.min(100, Math.max(0, (beat / timeline.totalBeats) * 100)) : 0;
+    document.getElementById('progressFill').style.width = `${pct}%`;
+    document.getElementById('progressThumb').style.left = `${pct}%`;
+    updateTimeDisplays(beat);
+
+    const idx = findStepAtBeat(beat);
+    if (idx < 0 || !timeline.steps[idx]) return;
+    const step = timeline.steps[idx];
+    const geom = noteGeom.get(step.domKey);
+    const ui = lineUIs[step.lineIdx];
+
+    if (step.lineIdx !== activeLineIdx) {
+      if (activeLineIdx >= 0 && lineUIs[activeLineIdx]) {
+        const prevUi = lineUIs[activeLineIdx];
+        prevUi.card.classList.remove('is-playing-line');
+        prevUi.cursorLine.setAttribute('visibility', 'hidden');
+        prevUi.cursorBand.setAttribute('visibility', 'hidden');
+        prevUi.ball.setAttribute('visibility', 'hidden');
+      }
+      activeLineIdx = step.lineIdx;
+      ui.card.classList.add('is-playing-line');
+      if (allowAutoScroll) {
+        const rect = ui.card.getBoundingClientRect();
+        const vh = window.innerHeight;
+        if (rect.top < 155 || rect.bottom > vh - 30) {
+          ui.card.scrollIntoView({ behavior: 'smooth', block: 'center' });
+        }
+      }
+    }
+
+    if (step.branch !== activeBranch) {
+      activeBranch = step.branch;
+      lineUIs.forEach((l) => {
+        l.branchV1Els.forEach((el) => {
+          el.classList.toggle('branch-active', activeBranch === 'v1');
+          el.classList.toggle('branch-dimmed', activeBranch !== 'v1');
+        });
+        l.branchV2Els.forEach((el) => {
+          el.classList.toggle('branch-active', activeBranch === 'v2');
+          el.classList.toggle('branch-dimmed', activeBranch !== 'v2');
+        });
+      });
+    }
+
+    if (idx !== activeStepIdx) {
+      if (lastNoteEl) {
+        lastNoteEl.classList.remove('note-is-active');
+        const dash = lastNoteEl.querySelector('[data-is-dash="1"]');
+        if (dash) dash.setAttribute('stroke', 'var(--fg)');
+      }
+      if (geom) {
+        geom.el.classList.add('note-is-active');
+        const dash = geom.el.querySelector('[data-is-dash="1"]');
+        if (dash) dash.setAttribute('stroke', 'var(--primary)');
+        lastNoteEl = geom.el;
+
+        let targetLyricEl = geom.lyricEl;
+        if (!targetLyricEl) {
+          for (let k = idx - 1; k >= 0; k--) {
+            const prevStep = timeline.steps[k];
+            if (prevStep.secIdx !== step.secIdx) break;
+            if (prevStep.ly) {
+              const pg = noteGeom.get(prevStep.domKey);
+              if (pg && pg.lyricEl) targetLyricEl = pg.lyricEl;
+              break;
+            }
+          }
+        }
+        if (lastLyricEl && lastLyricEl !== targetLyricEl) {
+          lastLyricEl.classList.remove('lyric-is-active');
+        }
+        if (targetLyricEl && !step.isInterlude) {
+          targetLyricEl.classList.add('lyric-is-active');
+          lastLyricEl = targetLyricEl;
+        } else {
+          if (lastLyricEl) lastLyricEl.classList.remove('lyric-is-active');
+          lastLyricEl = null;
+        }
+      }
+
+      document.getElementById('keyBadge').textContent = step.keyLabel;
+      document.getElementById('sectionBadge').textContent = `${step.secName}（${step.keyLabel}）`;
+      document.getElementById('measureBadge').textContent = `第 ${step.barId} / ${timeline.totalBars} 小节`;
+
+      let soundingMidi = step.midi;
+      let soundingDeg = step.p;
+      let soundingOct = step.oct;
+      if (step.p === '-' || step.tieFromPrev) {
+        for (let k = idx - 1; k >= 0; k--) {
+          if (timeline.steps[k].midi !== null) {
+            soundingMidi = timeline.steps[k].midi;
+            soundingDeg = timeline.steps[k].p;
+            soundingOct = timeline.steps[k].oct;
+            break;
+          }
+        }
+      }
+      const pitchEl = document.getElementById('pitchReadout');
+      if (soundingMidi !== null && step.p !== '0') {
+        const octMark = soundingOct < 0 ? '̣' : (soundingOct > 0 ? '̇' : '');
+        pitchEl.textContent = `${soundingDeg}${octMark} ${SOLFEGE_NAME[soundingDeg] || ''}`;
+        keyboard.highlight(soundingMidi, document.getElementById('kbdNoteInfo'));
+      } else {
+        pitchEl.textContent = '休止 0';
+        keyboard.highlight(null, document.getElementById('kbdNoteInfo'));
+      }
+
+      updateLiveLyricStrip(step, idx);
+      activeStepIdx = idx;
+    }
+
+    if (state.isPlaying) {
+      updateBeatDots(Math.floor(beat) % timeline.beatsPerBar);
+    } else {
+      updateBeatDots(-1);
+    }
+
+    if (geom && ui) {
+      const frac = Math.min(1, Math.max(0, (beat - step.startBeat) / Math.max(0.001, step.d)));
+      const xPos = geom.xStart + (geom.xEnd - geom.xStart) * frac;
+
+      ui.cursorLine.setAttribute('x1', xPos);
+      ui.cursorLine.setAttribute('x2', xPos);
+      ui.cursorLine.setAttribute('y1', geom.yBandTop - 2);
+      ui.cursorLine.setAttribute('y2', geom.yBandBot + 2);
+      ui.cursorLine.setAttribute('visibility', 'visible');
+
+      ui.cursorBand.setAttribute('x', geom.xStart);
+      ui.cursorBand.setAttribute('y', geom.yBandTop);
+      ui.cursorBand.setAttribute('width', Math.max(16, geom.xEnd - geom.xStart));
+      ui.cursorBand.setAttribute('height', Math.max(24, geom.yBandBot - geom.yBandTop));
+      ui.cursorBand.setAttribute('visibility', 'visible');
+
+      if (state.showBall) {
+        const nextStep = timeline.steps[idx + 1];
+        const nextGeom = (nextStep && nextStep.lineIdx === step.lineIdx && nextStep.branch === step.branch)
+          ? noteGeom.get(nextStep.domKey)
+          : null;
+        const bx0 = geom.x;
+        const bx1 = nextGeom ? nextGeom.x : geom.xEnd;
+        const bx = bx0 + (bx1 - bx0) * frac;
+        const arcH = step.p === '0' ? 8 : Math.min(geom.ballArcMax, 10 + step.d * 9);
+        const by = geom.yBallBase - Math.sin(Math.PI * frac) * arcH;
+        ui.ball.setAttribute('cx', bx);
+        ui.ball.setAttribute('cy', Math.max(8, by));
+        ui.ball.setAttribute('visibility', 'visible');
+      } else {
+        ui.ball.setAttribute('visibility', 'hidden');
+      }
+
+      if (ui.scrollWrap.scrollWidth > ui.scrollWrap.clientWidth + 8 && state.isPlaying) {
+        const scale = ui.svg.getBoundingClientRect().width / 920;
+        const targetScroll = xPos * scale - ui.scrollWrap.clientWidth * 0.45;
+        ui.scrollWrap.scrollLeft = Math.max(0, targetScroll);
+      }
+    }
+  }
+
+  function renderProgressMarkers() {
+    const el = document.getElementById('progressMarkers');
+    el.innerHTML = '';
+    if (timeline.totalBeats <= 0) return;
+    timeline.sections.forEach((sec, i) => {
+      if (i === 0) return;
+      const pct = (sec.startBeat / timeline.totalBeats) * 100;
+      const m = document.createElement('div');
+      m.style.cssText = `position:absolute;top:0;bottom:0;width:2px;left:${pct}%;background:var(--bg-elevated);`;
+      m.title = `${sec.name} (${sec.keyLabel})`;
+      el.appendChild(m);
+    });
+  }
+
+  function updateTimeDisplays(beat = state.currentBeat) {
+    const secPerBeat = 60 / state.bpm;
+    document.getElementById('timeCurrent').textContent = formatTime(beat * secPerBeat);
+    document.getElementById('timeTotal').textContent = formatTime(timeline.totalBeats * secPerBeat);
+  }
+
+  function updatePlayButtonUI() {
+    document.getElementById('playIcon').style.display = state.isPlaying ? 'none' : 'block';
+    document.getElementById('pauseIcon').style.display = state.isPlaying ? 'block' : 'none';
+    document.getElementById('playBtnLabel').textContent = state.isPlaying ? '暂停' : '播放';
+  }
+
+  function toggleLineLoop(lineIdx) {
+    if (state.loopLineIdx === lineIdx) {
+      state.loopLineIdx = null;
+    } else {
+      state.loopLineIdx = lineIdx;
+      const bounds = getLoopBounds();
+      if (bounds) seekToBeat(bounds.startBeat, true);
+    }
+    updateLoopUI();
+  }
+
+  function updateLoopUI() {
+    const notice = document.getElementById('loopNotice');
+    const label = document.getElementById('loopLabel');
+    lineUIs.forEach((ui) => {
+      const on = state.loopLineIdx === ui.lineIdx;
+      ui.card.classList.toggle('is-looped-line', on);
+      ui.loopBtn.classList.toggle('active', on);
+      ui.loopBtn.querySelector('span').textContent = on ? '循环中' : '循环本行';
+    });
+    if (state.loopLineIdx !== null) {
+      notice.classList.remove('hidden');
+      label.textContent = `单行循环：第 ${state.loopLineIdx + 1} 行`;
+    } else {
+      notice.classList.add('hidden');
+    }
+  }
+
+  function updateSheetKeyDisplay() {
+    const keys = [...new Set(timeline.sections.map((s) => keyNameFromRoot(s.keyRootMidi)))];
+    document.getElementById('sheetKeyLabel').textContent = keys.length > 1 ? `1=${keys.join('–')}` : `1=${keys[0]}`;
+  }
+
+  function exportWavFile() {
+    const btn = document.getElementById('exportWavBtn');
+    const orig = btn.innerHTML;
+    btn.disabled = true;
+    btn.innerHTML = '<span>生成中...</span>';
+    setTimeout(() => {
+      try {
+        const wavBlob = synthesizeTimelineWavBlob(timeline, {
+          bpm: state.bpm,
+          timbre: state.timbre,
+          accompaniment: state.accompaniment,
+          metronome: state.metronome,
+        });
+        const url = URL.createObjectURL(wavBlob);
+        const a = document.createElement('a');
+        a.href = url;
+        a.download = `${song.title}_${state.timbre}_${state.bpm}bpm.wav`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        setTimeout(() => URL.revokeObjectURL(url), 4000);
+      } finally {
+        btn.disabled = false;
+        btn.innerHTML = orig;
+      }
+    }, 20);
+  }
+
+  // Bind UI events
+  document.getElementById('playBtn').addEventListener('click', () => {
+    if (state.isPlaying) pausePlayback();
+    else startPlayback(true);
+  });
+  document.getElementById('stopBtn').addEventListener('click', stopPlayback);
+  document.getElementById('prevBarBtn').addEventListener('click', () => {
+    const bpb = timeline.beatsPerBar;
+    const nowB = getNowBeat();
+    seekToBeat(Math.max(0, Math.floor((nowB - 0.15) / bpb) * bpb));
+  });
+  document.getElementById('nextBarBtn').addEventListener('click', () => {
+    const bpb = timeline.beatsPerBar;
+    const nowB = getNowBeat();
+    seekToBeat(Math.min(timeline.totalBeats - bpb, (Math.floor(nowB / bpb) + 1) * bpb));
+  });
+
+  // Fallback <audio> bidirectional sync
+  const fallbackEl = document.getElementById('fallbackAudioEl');
+  fallbackEl.addEventListener('play', () => {
+    if (!state.isPlaying) {
+      state.currentBeat = fallbackEl.currentTime * (state.bpm / 60);
+      anchorBeat = state.currentBeat;
+      anchorWallTime = wallNowSec();
+      state.isPlaying = true;
+      updatePlayButtonUI();
+      cancelAnimationFrame(rafId);
+      rafId = requestAnimationFrame(animationLoop);
+    }
+  });
+  fallbackEl.addEventListener('pause', () => {
+    if (usingFallbackAudio && state.isPlaying && !fallbackEl.ended) pausePlayback();
+  });
+  fallbackEl.addEventListener('seeked', () => {
+    if (usingFallbackAudio) {
+      state.currentBeat = Math.min(timeline.totalBeats, Math.max(0, fallbackEl.currentTime * (state.bpm / 60)));
+      anchorBeat = state.currentBeat;
+      anchorWallTime = wallNowSec();
+      renderVisualAtBeat(state.currentBeat, true);
+    }
+  });
+
+  // Progress bar scrub
+  const pBar = document.getElementById('progressBar');
+  const scrubAtEvent = (e) => {
+    const rect = pBar.getBoundingClientRect();
+    const ratio = Math.min(1, Math.max(0, (e.clientX - rect.left) / rect.width));
+    seekToBeat(ratio * timeline.totalBeats);
+  };
+  let isDraggingProgress = false;
+  pBar.addEventListener('mousedown', (e) => { isDraggingProgress = true; scrubAtEvent(e); });
+  window.addEventListener('mousemove', (e) => { if (isDraggingProgress) scrubAtEvent(e); });
+  window.addEventListener('mouseup', () => { isDraggingProgress = false; });
+  pBar.addEventListener('touchstart', (e) => { if (e.touches[0]) scrubAtEvent(e.touches[0]); }, { passive: true });
+
+  // BPM slider
+  const setBpm = (val) => {
+    const newBpm = Math.max(minBpm, Math.min(maxBpm, Number(val)));
+    const curB = getNowBeat();
+    if (state.isPlaying) {
+      anchorBeat = curB;
+      anchorWallTime = wallNowSec();
+    }
+    state.bpm = newBpm;
+    bpmSlider.value = String(newBpm);
+    document.getElementById('bpmValue').textContent = `${newBpm} BPM`;
+    updateTimeDisplays(curB);
+    if (usingFallbackAudio) {
+      invalidateFallbackAudio();
+      if (state.isPlaying) activateFallbackAudio(curB, true);
+    }
+  };
+  bpmSlider.addEventListener('input', (e) => setBpm(e.target.value));
+
+  // Settings drawer toggle
+  const toggleBtn = document.getElementById('toggleSettingsBtn');
+  const settingsPanel = document.getElementById('settingsPanel');
+  toggleBtn.addEventListener('click', () => {
+    const hidden = settingsPanel.classList.toggle('hidden');
+    toggleBtn.setAttribute('aria-expanded', String(!hidden));
+    toggleBtn.classList.toggle('active', !hidden);
+  });
+
+  modeSelect.addEventListener('change', (e) => {
+    const wasPlaying = state.isPlaying;
+    stopPlayback();
+    state.mode = e.target.value;
+    state.loopLineIdx = null;
+    invalidateFallbackAudio();
+    rebuildTimeline();
+    updateLoopUI();
+    renderVisualAtBeat(0, false);
+    if (wasPlaying) startPlayback(false);
+  });
+
+  timbreSelect.addEventListener('change', (e) => {
+    state.timbre = e.target.value;
+    if (usingFallbackAudio) {
+      const curB = getNowBeat();
+      invalidateFallbackAudio();
+      if (state.isPlaying) activateFallbackAudio(curB, true);
+    }
+  });
+
+  transposeSelect.addEventListener('change', (e) => {
+    const wasPlaying = state.isPlaying;
+    const curB = getNowBeat();
+    if (wasPlaying) pausePlayback();
+    state.transpose = Number(e.target.value);
+    invalidateFallbackAudio();
+    rebuildTimeline();
+    renderVisualAtBeat(curB, false);
+    if (wasPlaying) startPlayback(false);
+  });
+
+  const bindToggle = (id, key, onChange) => {
+    const btn = document.getElementById(id);
+    btn.addEventListener('click', () => {
+      state[key] = !state[key];
+      btn.classList.toggle('active', state[key]);
+      if (onChange) onChange(state[key]);
+    });
+  };
+  bindToggle('metroToggle', 'metronome', () => {
+    if (usingFallbackAudio) {
+      const curB = getNowBeat();
+      invalidateFallbackAudio();
+      if (state.isPlaying) activateFallbackAudio(curB, true);
+    }
+  });
+  bindToggle('accompToggle', 'accompaniment', () => {
+    if (usingFallbackAudio) {
+      const curB = getNowBeat();
+      invalidateFallbackAudio();
+      if (state.isPlaying) activateFallbackAudio(curB, true);
+    }
+  });
+  bindToggle('ballToggle', 'showBall', () => renderVisualAtBeat(getNowBeat(), false));
+  bindToggle('countInToggle', 'countIn');
+  bindToggle('kbdToggle', 'showKeyboard', (on) => {
+    document.getElementById('keyboardPanel').classList.toggle('hidden', !on);
+  });
+
+  document.getElementById('clearLoopBtn').addEventListener('click', () => {
+    state.loopLineIdx = null;
+    updateLoopUI();
+  });
+
+  document.getElementById('exportWavBtn').addEventListener('click', exportWavFile);
+
+  window.addEventListener('keydown', (e) => {
+    if (['INPUT', 'SELECT', 'TEXTAREA'].includes(e.target.tagName)) return;
+    if (e.code === 'Space') {
+      e.preventDefault();
+      if (state.isPlaying) pausePlayback();
+      else startPlayback(true);
+    } else if (e.code === 'ArrowLeft') {
+      e.preventDefault();
+      document.getElementById('prevBarBtn').click();
+    } else if (e.code === 'ArrowRight') {
+      e.preventDefault();
+      document.getElementById('nextBarBtn').click();
+    } else if (e.key === 'r' || e.key === 'R') {
+      stopPlayback();
+    } else if (e.key === '[') {
+      setBpm(state.bpm - 4);
+    } else if (e.key === ']') {
+      setBpm(state.bpm + 4);
+    }
+  });
+
+  rebuildTimeline();
+  renderVisualAtBeat(0, false);
+}
+
+bootPlayer();
