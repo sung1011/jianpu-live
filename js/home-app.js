@@ -11,6 +11,7 @@ import { initTheme } from './theme.js';
 import { initPWA } from './pwa.js';
 
 const HISTORY_KEY = 'jianpu_live_recent';
+const LAST_OPENED_KEY = 'jianpu_live_last_opened';
 
 function getPracticeHistory() {
   try {
@@ -19,6 +20,29 @@ function getPracticeHistory() {
   } catch (_) {
     return {};
   }
+}
+
+function resolveHeroSong() {
+  const latestSong = SONG_CATALOG[SONG_CATALOG.length - 1] || SONG_CATALOG[0];
+  try {
+    const lastId = localStorage.getItem(LAST_OPENED_KEY);
+    if (lastId) {
+      const matched = SONG_CATALOG.find((s) => s.id === lastId);
+      if (matched) return { song: matched, isRecent: true };
+    }
+    const history = getPracticeHistory();
+    let bestSong = null;
+    let bestTs = -1;
+    for (const s of SONG_CATALOG) {
+      const ts = Number(history[s.id]);
+      if (Number.isFinite(ts) && ts > bestTs) {
+        bestTs = ts;
+        bestSong = s;
+      }
+    }
+    if (bestSong) return { song: bestSong, isRecent: true };
+  } catch (_) {}
+  return { song: latestSong, isRecent: false };
 }
 
 function formatRecent(ts) {
@@ -49,12 +73,36 @@ function initHome() {
   const searchInput = document.getElementById('songSearchInput');
   const countEl = document.getElementById('libraryCount');
 
-  // Render Hero featured motif
-  const heroMotifMount = document.getElementById('heroMotifMount');
-  if (heroMotifMount && SONG_CATALOG[0]?.motifBars) {
-    heroMotifMount.innerHTML = '';
-    heroMotifMount.appendChild(renderMiniMotifSvg(SONG_CATALOG[0].motifBars));
+  // Render Hero featured motif & quick-open CTA (last opened song, or latest added song by default)
+  function renderHeroFeatured() {
+    const { song: featured, isRecent } = resolveHeroSong();
+    if (!featured) return;
+
+    const heroMotifTitle = document.getElementById('heroMotifTitle');
+    const heroMotifMeta = document.getElementById('heroMotifMeta');
+    const heroMotifMount = document.getElementById('heroMotifMount');
+    const heroQuickOpenBtn = document.getElementById('heroQuickOpenBtn');
+    const heroQuickOpenLabel = document.getElementById('heroQuickOpenLabel');
+
+    if (heroMotifTitle) {
+      heroMotifTitle.textContent = `${isRecent ? '最近打开' : '最新收录'} · 《${featured.title}》`;
+    }
+    if (heroMotifMeta) {
+      heroMotifMeta.textContent = `${featured.keyDisplay} · ${featured.timeSignature}`;
+    }
+    if (heroMotifMount && featured.motifBars) {
+      heroMotifMount.innerHTML = '';
+      heroMotifMount.appendChild(renderMiniMotifSvg(featured.motifBars));
+    }
+    if (heroQuickOpenBtn) {
+      heroQuickOpenBtn.href = `player.html?song=${encodeURIComponent(featured.id)}`;
+    }
+    if (heroQuickOpenLabel) {
+      heroQuickOpenLabel.textContent = `立即打开《${featured.title}》动态谱`;
+    }
   }
+
+  renderHeroFeatured();
 
   function renderFilterTabs() {
     filterTabsEl.innerHTML = '';
@@ -239,6 +287,19 @@ function initHome() {
   searchInput.addEventListener('input', (e) => {
     searchQuery = e.target.value;
     renderSongCards();
+  });
+
+  window.addEventListener('pageshow', (e) => {
+    if (e.persisted) {
+      renderHeroFeatured();
+      renderSongCards();
+    }
+  });
+  window.addEventListener('storage', (e) => {
+    if (e.key === HISTORY_KEY || e.key === LAST_OPENED_KEY) {
+      renderHeroFeatured();
+      renderSongCards();
+    }
   });
 
   renderFilterTabs();

@@ -55,7 +55,7 @@
             每一首曲谱都经过逐小节拍数校对与矢量简谱精排。支持 60fps 实时扫谱游标、跳动音符球、二胡/京胡/竹笛/古筝/钢琴五音色合成、自由移调变速、单行循环精练与一键导出 WAV 音频。
           </p>
           <div class="hero-meta-list">
-            <span class="hero-meta-item"><span class="hero-meta-dot"></span><span id="libraryCount">已收录 4 首动态简谱</span></span>
+            <span class="hero-meta-item"><span class="hero-meta-dot"></span><span id="libraryCount">已收录 5 首动态简谱</span></span>
             <span class="hero-meta-item"><span class="hero-meta-dot"></span>纯前端本地合成 · 无需登录</span>
             <span class="hero-meta-item"><span class="hero-meta-dot"></span>支持完全离线使用 · 启动检查更新</span>
           </div>
@@ -63,14 +63,14 @@
         <div class="hero-visual">
           <div class="hero-motif-box">
             <div class="hero-motif-caption">
-              <span class="serif" style="font-weight:700;color:var(--fg);">精选乐句 · 《梨花颂》</span>
-              <span>1=A · 2/4</span>
+              <span id="heroMotifTitle" class="serif" style="font-weight:700;color:var(--fg);">最新收录 · 《鬼子进村曲》</span>
+              <span id="heroMotifMeta">1=G · 2/4</span>
             </div>
             <div id="heroMotifMount"></div>
           </div>
-          <a href="player.html?song=lihuasong" class="btn btn-primary">
+          <a id="heroQuickOpenBtn" href="player.html?song=guizijincun" class="btn btn-primary">
             <svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><polygon points="6 4 20 12 6 20 6 4"></polygon></svg>
-            <span>立即打开《梨花颂》动态谱</span>
+            <span id="heroQuickOpenLabel">立即打开《鬼子进村曲》动态谱</span>
           </a>
         </div>
       </div>
