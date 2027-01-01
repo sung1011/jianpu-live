@@ -21,7 +21,7 @@ export default {
   preludeText: '前奏',
   bracketLabel: '1段A · 2段B♭',
   excerpt: '梨花开，春带雨，梨花落，春入泥。此生只为一人去，道他君王情也痴…',
-  notesHint: '唱腔柔美典雅，重点留意第 4、22、26、29 小节的京剧润腔倚音，第 15–16 小节 1段京胡过门与 2段延音分支，以及第 2 段再现时的半音升调（1=A → 1=B♭）。',
+  notesHint: '唱腔柔美典雅，重点留意第 4、22、26、29 小节的京剧润腔倚音，第 15–16 小节 1段京胡过门与 2段延音分支，以及第 2 遍半音升调（1=A → 1=B♭）后直达第 7 行尾声「长恨一曲千古思」的高潮收束。',
 
   transposePresets: [
     { value: 0,   label: '原谱调性（1=A → B♭）' },
@@ -33,12 +33,13 @@ export default {
 
   modes: [
     {
-      id: 'aba',
-      label: '完整原版（1段A → 中段A → 2段B♭）',
+      id: 'abab',
+      label: '完整演艺版（1段A → 中段A → 2段B♭ → 尾声B♭）',
       sections: [
-        { name: '第1段',   branch: 'v1', keyOffset: 0, bars: [[1, 20]] },
-        { name: '中段',    branch: 'v1', keyOffset: 0, bars: [[21, 39]] },
-        { name: '第2段再现', branch: 'v2', keyOffset: 1, bars: [[1, 20]] },
+        { name: '第1段',     branch: 'v1', keyOffset: 0, bars: [[1, 20]] },
+        { name: '中段',      branch: 'v1', keyOffset: 0, bars: [[21, 39]] },
+        { name: '第2段升调', branch: 'v2', keyOffset: 1, bars: [[1, 20]] },
+        { name: '尾声高潮',  branch: 'v2', keyOffset: 1, bars: [[21, 39]] },
       ],
     },
     {
@@ -64,6 +65,15 @@ export default {
       sections: [
         { name: '第2段', branch: 'v2', keyOffset: 1, bars: [[1, 20]] },
         { name: '后段',  branch: 'v2', keyOffset: 1, bars: [[21, 39]] },
+      ],
+    },
+    {
+      id: 'aba',
+      label: '三部再现版（1段A → 中段A → 2段B♭，止于第4行）',
+      sections: [
+        { name: '第1段',     branch: 'v1', keyOffset: 0, bars: [[1, 20]] },
+        { name: '中段',      branch: 'v1', keyOffset: 0, bars: [[21, 39]] },
+        { name: '第2段再现', branch: 'v2', keyOffset: 1, bars: [[1, 20]] },
       ],
     },
   ],

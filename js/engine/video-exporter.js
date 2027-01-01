@@ -8,7 +8,7 @@
 //   4. WebCodecs H.264 + AAC hardware/WASM encoding & Fast-Start MP4 muxing via Mediabunny
 // ============================================================================
 
-import { SOLFEGE_NAME, keyNameFromRoot, midiToName } from './music-theory.js';
+import { SOLFEGE_NAME, keyNameFromRoot, midiToName, computeSongMidiRange } from './music-theory.js';
 import { TIMBRE_OPTIONS, renderTimelineAudioBuffer } from './audio-engine.js';
 
 export const VIDEO_PRESETS = {
@@ -312,18 +312,23 @@ function createVideoLayout(width, height, song, lineUIs, options) {
   const cardGap = Math.round((isPortrait ? 20 : 16) * s);
 
   const svgDrawW = contentW - cardPadX * 2;
-  const svgScale = svgDrawW / 920;
 
   let stackY = 0;
   const lineCards = song.lines.map((line, idx) => {
-    const vbH = line.hasSplit ? 182 : 134;
+    const svgElRef = lineUIs[idx]?.svg;
+    const vbAttr = svgElRef ? svgElRef.getAttribute('viewBox') : '';
+    const vbParts = vbAttr ? vbAttr.trim().split(/\s+/).map(Number) : [];
+    const hasLyrics = line.bars.some((bar) => (bar.notes || bar.tailNotes || []).some((n) => !!n.ly));
+    const vbW = (vbParts.length === 4 && vbParts[2] > 0) ? vbParts[2] : 920;
+    const vbH = (vbParts.length === 4 && vbParts[3] > 0) ? vbParts[3] : (line.hasSplit ? 182 : (hasLyrics ? 138 : 120));
+    const svgScale = svgDrawW / vbW;
     const svgDrawH = Math.round(vbH * svgScale);
     const cardH = cardPadTop + cardLabelH + svgDrawH + cardPadBot;
     const entry = {
       lineIdx: idx,
       label: line.label || `第 ${idx + 1} 行`,
       hasSplit: !!line.hasSplit,
-      vbW: 920,
+      vbW,
       vbH,
       y: stackY,
       h: cardH,
@@ -469,17 +474,10 @@ export async function exportSongToMp4({
   const layout = createVideoLayout(preset.width, preset.height, song, lineUIs, { showKeyboard });
   const rasterCache = [];
 
-  // Determine ideal piano keyboard range from song notes
-  let minSongMidi = 60;
-  let maxSongMidi = 76;
-  timeline.soundEvents.forEach((ev) => {
-    if (ev.midi !== null) {
-      if (ev.midi < minSongMidi) minSongMidi = ev.midi;
-      if (ev.midi > maxSongMidi) maxSongMidi = ev.midi;
-    }
-  });
-  const kbdMinMidi = Math.max(48, Math.min(57, Math.floor((minSongMidi - 2) / 12) * 12));
-  const kbdMaxMidi = Math.min(96, Math.max(81, Math.ceil((maxSongMidi + 2) / 12) * 12));
+  // Determine ideal piano keyboard range from song notes (matches live player keyboard)
+  const kbdRange = computeSongMidiRange(song, playbackState.transpose || 0);
+  const kbdMinMidi = kbdRange.minMidi;
+  const kbdMaxMidi = kbdRange.maxMidi;
 
   try {
     // Rasterize each score line SVG at exact pixel dimensions (cached once)
@@ -538,7 +536,8 @@ export async function exportSongToMp4({
 
     // Pre-compute key signature display & timbre label
     const uniqueKeys = [...new Set(timeline.sections.map((s) => keyNameFromRoot(s.keyRootMidi)))];
-    const songKeySummary = uniqueKeys.length > 1 ? `1=${uniqueKeys.join('–')}` : `1=${uniqueKeys[0]}`;
+    const stringSuffix = (!playbackState.transpose && song.stringHint) ? ` (${song.stringHint})` : '';
+    const songKeySummary = (uniqueKeys.length > 1 ? `1=${uniqueKeys.join('–')}` : `1=${uniqueKeys[0]}`) + stringSuffix;
     const timbreMeta = TIMBRE_OPTIONS.find((t) => t.id === playbackState.timbre);
     const timbreShort = timbreMeta ? timbreMeta.label.split('（')[0] : playbackState.timbre;
     const beatCount = timeline.beatsPerBar || 2;
@@ -563,7 +562,8 @@ export async function exportSongToMp4({
       return Math.max(0, Math.min(maxScrollY, desired));
     };
 
-    let cameraScrollY = getTargetScrollY(0);
+    const firstLineIdx = timeline.steps[0]?.lineIdx ?? 0;
+    let cameraScrollY = getTargetScrollY(firstLineIdx);
 
     // Per-frame compositor
     const renderFrame = (timeSec, dt) => {
@@ -676,13 +676,15 @@ export async function exportSongToMp4({
         ctx.font = `700 ${Math.round(22 * s)}px ${FONT_NUM}`;
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
-        const activeKeyLabel = step ? step.keyLabel : songKeySummary;
+        const activeKeyLabel = step ? (step.keyLabel + stringSuffix) : songKeySummary;
         ctx.fillText(`${activeKeyLabel}  ${song.timeSignature.beats}/${song.timeSignature.beatValue}`, hLeft, rowY);
 
         ctx.fillStyle = palette.fgMuted;
         ctx.font = `500 ${Math.round(20 * s)}px ${FONT_SERIF}`;
         ctx.textAlign = 'center';
-        const credits = song.lyricist ? `${song.composer} 曲 · ${song.lyricist} 词` : `${song.composer} 曲`;
+        const credits = song.lyricist
+          ? `${song.composer} 曲 · ${song.lyricist} 词`
+          : (song.arranger ? `${song.composer} 曲 · ${song.arranger} 改编` : `${song.composer} 曲`);
         ctx.fillText(credits, hCenterX, rowY);
 
         // Beat indicator on right
@@ -705,7 +707,7 @@ export async function exportSongToMp4({
         ctx.fillText('韵', hLeft + sealSize / 2, hMidY + 1 * s);
 
         const infoX = hLeft + sealSize + Math.round(18 * s);
-        const activeKeyLabel = step ? step.keyLabel : songKeySummary;
+        const activeKeyLabel = step ? (step.keyLabel + stringSuffix) : songKeySummary;
         ctx.fillStyle = palette.fg;
         ctx.font = `700 ${Math.round(23 * s)}px ${FONT_NUM}`;
         ctx.textAlign = 'left';
@@ -734,7 +736,9 @@ export async function exportSongToMp4({
         ctx.font = `500 ${Math.round(17 * s)}px ${FONT_SERIF}`;
         ctx.textAlign = 'right';
         ctx.textBaseline = 'alphabetic';
-        const credits = song.lyricist ? `${song.composer} 曲  ·  ${song.lyricist} 词` : `${song.composer} 曲`;
+        const credits = song.lyricist
+          ? `${song.composer} 曲  ·  ${song.lyricist} 词`
+          : (song.arranger ? `${song.composer} 曲  ·  ${song.arranger} 改编` : `${song.composer} 曲`);
         ctx.fillText(credits, hRight, hMidY - Math.round(8 * s));
 
         let activeBeatInBar = -1;
@@ -774,13 +778,17 @@ export async function exportSongToMp4({
       } else if (step) {
         const phraseSteps = phraseLyricsMap.get(`${step.secIdx}_${step.lineIdx}`) || [];
         if (!phraseSteps.length) {
-          ctx.fillStyle = palette.fgMuted;
-          ctx.font = `500 ${Math.round((layout.isPortrait ? 26 : 21) * s)}px ${FONT_SERIF}`;
+          ctx.fillStyle = palette.fg;
+          ctx.font = `600 ${Math.round((layout.isPortrait ? 26 : 21) * s)}px ${FONT_SERIF}`;
           ctx.textAlign = 'center';
           ctx.textBaseline = 'middle';
-          const label = step.isInterlude
-            ? (step.branch === 'v2' ? '（2段长音过门）' : '（1段过门伴奏）')
-            : `${step.secName} · 第 ${step.barId} 小节`;
+          let label;
+          if (step.isInterlude) {
+            label = step.branch === 'v2' ? '（2段长音过门）' : '（1段过门伴奏）';
+          } else {
+            const techTag = step.pizz ? '【拨奏】' : (step.staccato ? '【跳弓 / 顿音】' : '');
+            label = techTag + (song.lines[step.lineIdx]?.label || `${step.secName} · 第 ${step.barId} 小节`);
+          }
           ctx.fillText(label, hCenterX, lyricMidY);
         } else {
           // Measure and center karaoke characters
@@ -990,7 +998,7 @@ export async function exportSongToMp4({
       ctx.font = `600 ${Math.round((layout.isPortrait ? 20 : 16) * s)}px ${FONT_SANS}`;
       let centerInfo = `${timbreShort} · ${playbackState.bpm} BPM`;
       if (soundingMidi !== null && soundingDeg) {
-        const octMark = soundingOct < 0 ? '̣' : (soundingOct > 0 ? '̇' : '');
+        const octMark = soundingOct <= -2 ? '̤' : (soundingOct === -1 ? '̣' : (soundingOct === 1 ? '̇' : (soundingOct >= 2 ? '̈' : '')));
         centerInfo = `音高 ${soundingDeg}${octMark} ${SOLFEGE_NAME[soundingDeg] || ''} (${midiToName(soundingMidi)})  ·  ${timbreShort}`;
       }
       ctx.fillStyle = palette.fgMuted;

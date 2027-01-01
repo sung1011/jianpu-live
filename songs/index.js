@@ -18,7 +18,7 @@ export const SONG_CATALOG = [
     keyDisplay: '1=A–B♭',
     timeSignature: '2/4',
     measures: 39,
-    durationLabel: '约 2:02',
+    durationLabel: '约 2:41',
     defaultBpm: 58,
     baseRootMidi: 69,
     defaultTimbre: 'jinghu',

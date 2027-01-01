@@ -32,7 +32,11 @@ for (const meta of SONG_CATALOG) {
     fail(`measures mismatch: catalog=${meta.measures} vs actual=${totalBars}`);
   }
 
+  const finalLine = song.lines[song.lines.length - 1];
+  const finalBarId = finalLine?.bars?.[finalLine.bars.length - 1]?.id;
+
   song.lines.forEach((line, lIdx) => {
+    const lineKeySet = new Set();
     line.bars.forEach((bar) => {
       if (bar.split) {
         for (const br of ['v1', 'v2']) {
@@ -40,37 +44,75 @@ for (const meta of SONG_CATALOG) {
           if (Math.abs(sum - expectedBeats) > 1e-6) {
             fail(`Line ${lIdx + 1} Bar ${bar.id} (${br}): beats=${sum}, expected=${expectedBeats}`);
           }
+          bar.split[br].forEach((_, idx) => lineKeySet.add(`${bar.id}_${br}_${idx}`));
         }
       } else if (bar.splitBeat1) {
         const tailSum = bar.tailNotes.reduce((s, n) => s + n.d, 0);
+        bar.tailNotes.forEach((_, idx) => lineKeySet.add(`${bar.id}_tail_${idx}`));
         for (const br of ['v1', 'v2']) {
           const headSum = bar.splitBeat1[br].reduce((s, n) => s + n.d, 0);
           if (Math.abs(headSum + tailSum - expectedBeats) > 1e-6) {
             fail(`Line ${lIdx + 1} Bar ${bar.id} (${br}): beats=${headSum + tailSum}, expected=${expectedBeats}`);
           }
+          bar.splitBeat1[br].forEach((_, idx) => lineKeySet.add(`${bar.id}_${br}_${idx}`));
         }
       } else {
         const sum = bar.notes.reduce((s, n) => s + n.d, 0);
         if (Math.abs(sum - expectedBeats) > 1e-6) {
           fail(`Line ${lIdx + 1} Bar ${bar.id}: beats=${sum}, expected=${expectedBeats}`);
         }
+        bar.notes.forEach((_, idx) => lineKeySet.add(`${bar.id}_n_${idx}`));
         (bar.slurs || []).forEach(([i0, i1]) => {
           if (i0 < 0 || i1 >= bar.notes.length || i0 >= i1) {
             fail(`Line ${lIdx + 1} Bar ${bar.id}: invalid slur [${i0}, ${i1}]`);
           }
         });
       }
+      if (Array.isArray(bar.accompNotes) && bar.accompNotes.length > 0) {
+        const aSum = bar.accompNotes.reduce((s, n) => s + n.d, 0);
+        if (Math.abs(aSum - expectedBeats) > 1e-6) {
+          fail(`Line ${lIdx + 1} Bar ${bar.id}: accompNotes beats=${aSum}, expected=${expectedBeats}`);
+        }
+      }
+    });
+    (line.crossSlurs || []).forEach((cs) => {
+      const k1 = `${cs.fromBar}_${cs.fromKey}`;
+      const k2 = `${cs.toBar}_${cs.toKey}`;
+      if (!lineKeySet.has(k1) || !lineKeySet.has(k2)) {
+        fail(`Line ${lIdx + 1}: invalid crossSlur ${k1} -> ${k2}`);
+      }
     });
   });
 
   // Validate all playback structure modes compile cleanly
-  for (const mode of song.modes) {
+  song.modes.forEach((mode, mIdx) => {
     const tl = compileSongTimeline(song, mode.id, 0);
     if (!tl.steps.length || !tl.soundEvents.length) {
       fail(`Mode "${mode.id}" compiled to empty timeline`);
+      return;
     }
-    console.log(`  [OK] mode="${mode.id}" -> ${tl.totalBars} bars, ${tl.totalBeats} beats, ${tl.soundEvents.length} notes`);
-  }
+    const lastStep = tl.steps[tl.steps.length - 1];
+    if (mIdx === 0) {
+      const visitedBars = new Set(tl.barBeats.map((b) => b.barId));
+      if (visitedBars.size !== totalBars) {
+        fail(`Default mode "${mode.id}" only covers ${visitedBars.size}/${totalBars} bars`);
+      }
+      if (lastStep.barId !== finalBarId) {
+        fail(`Default mode "${mode.id}" ends on Bar ${lastStep.barId} (Line ${lastStep.lineIdx + 1}), expected final Bar ${finalBarId} (Line ${song.lines.length})`);
+      }
+      if (meta.durationLabel) {
+        const match = meta.durationLabel.match(/(\d+):(\d{2})/);
+        if (match) {
+          const labelSec = Number(match[1]) * 60 + Number(match[2]);
+          const actualSec = Math.round((tl.totalBeats * 60) / (song.defaultBpm || 60));
+          if (Math.abs(labelSec - actualSec) > 3) {
+            fail(`Catalog durationLabel="${meta.durationLabel}" (${labelSec}s) differs from default mode duration ${actualSec}s`);
+          }
+        }
+      }
+    }
+    console.log(`  [OK] mode="${mode.id}" -> ${tl.totalBars} bars, ${tl.totalBeats} beats, ${tl.soundEvents.length} notes, ends Line ${lastStep.lineIdx + 1} Bar ${lastStep.barId}`);
+  });
 }
 
 if (errors > 0) {

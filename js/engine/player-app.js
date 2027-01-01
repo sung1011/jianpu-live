@@ -168,7 +168,7 @@ async function bootPlayer() {
 
   let activeStepIdx = -1;
   let activeLineIdx = -1;
-  let activeBranch = 'v1';
+  let activeBranch = '';
   let lastLyricEl = null;
   let lastNoteEl = null;
 
@@ -199,6 +199,7 @@ async function bootPlayer() {
 
   function rebuildTimeline() {
     timeline = compileSongTimeline(song, state.mode, state.transpose);
+    clearAllHighlights();
     renderProgressMarkers();
     updateTimeDisplays();
     updateSheetKeyDisplay();
@@ -210,8 +211,10 @@ async function bootPlayer() {
     let cur = null;
     timeline.steps.forEach((st) => {
       if (st.lineIdx === state.loopLineIdx) {
-        if (!cur || st.secIdx !== cur.secIdx) {
-          cur = { startBeat: st.startBeat, endBeat: st.endBeat, secIdx: st.secIdx };
+        // Merge adjacent steps on the same visual line even across a section boundary
+        // (e.g., Saima Line 6/11/13), while keeping separate passes distinct.
+        if (!cur || Math.abs(st.startBeat - cur.endBeat) > 1e-4) {
+          cur = { startBeat: st.startBeat, endBeat: st.endBeat };
           runs.push(cur);
         } else {
           cur.endBeat = st.endBeat;
@@ -220,7 +223,7 @@ async function bootPlayer() {
     });
     if (!runs.length) return null;
     for (const r of runs) {
-      if (state.currentBeat >= r.startBeat - 0.01 && state.currentBeat <= r.endBeat + 0.01) return r;
+      if (state.currentBeat >= r.startBeat - 0.001 && state.currentBeat < r.endBeat - 0.0005) return r;
     }
     return runs[0];
   }
@@ -281,7 +284,16 @@ async function bootPlayer() {
       }
       usingFallbackAudio = true;
       bar.classList.remove('hidden');
-      try { audioEl.currentTime = Math.max(0, seekBeat * (60 / state.bpm)); } catch (_) {}
+      const targetSec = Math.max(0, seekBeat * (60 / state.bpm));
+      const applySeek = () => {
+        try { audioEl.currentTime = targetSec; } catch (_) {}
+      };
+      if (audioEl.readyState >= 1) {
+        applySeek();
+      } else {
+        audioEl.addEventListener('loadedmetadata', applySeek, { once: true });
+        applySeek();
+      }
       if (autoPlay) {
         const p = audioEl.play();
         if (p && typeof p.then === 'function') {
@@ -397,6 +409,14 @@ async function bootPlayer() {
       }
     }
     state.currentBeat = clamped;
+    if (state.loopLineIdx !== null) {
+      const hitIdx = findStepAtBeat(clamped);
+      const hitStep = timeline.steps[hitIdx];
+      if (!hitStep || hitStep.lineIdx !== state.loopLineIdx) {
+        state.loopLineIdx = null;
+        updateLoopUI();
+      }
+    }
     renderVisualAtBeat(clamped, true);
     if (autoPlay === true || (autoPlay === null && wasPlaying)) {
       startPlayback(false);
@@ -404,27 +424,29 @@ async function bootPlayer() {
   }
 
   function seekToDomKey(domKey) {
-    const matches = timeline.steps.filter((st) => st.domKey === domKey);
+    let matches = timeline.steps.filter((st) => st.domKey === domKey);
     if (!matches.length) {
-      const isV2 = domKey.includes('_v2_');
-      const isV1 = domKey.includes('_v1_');
-      if ((isV2 || isV1) && song.modes.length > 0) {
-        state.mode = song.modes[0].id;
-        modeSelect.value = state.mode;
-        rebuildTimeline();
-        const m2 = timeline.steps.find((st) => st.domKey === domKey);
-        if (m2) {
-          state.loopLineIdx = null;
-          updateLoopUI();
-          seekToBeat(m2.startBeat, true);
-        }
-      }
-      return;
+      // Auto-switch to a mode containing this note (covers v1/v2 split branches and partial practice modes)
+      const targetMode = song.modes.find((m) =>
+        compileSongTimeline(song, m.id, state.transpose).steps.some((st) => st.domKey === domKey)
+      );
+      if (!targetMode) return;
+      stopPlayback();
+      state.mode = targetMode.id;
+      modeSelect.value = state.mode;
+      state.loopLineIdx = null;
+      invalidateFallbackAudio();
+      rebuildTimeline();
+      updateLoopUI();
+      matches = timeline.steps.filter((st) => st.domKey === domKey);
+      if (!matches.length) return;
     }
+
     let chosen = matches[0];
     if (matches.length > 1) {
+      const atEndOrStart = !state.isPlaying && (state.currentBeat <= 0.01 || state.currentBeat >= timeline.totalBeats - 0.05);
       const curStep = timeline.steps[activeStepIdx];
-      if (curStep) {
+      if (!atEndOrStart && curStep) {
         const sameSec = matches.find((m) => m.secIdx === curStep.secIdx);
         if (sameSec) chosen = sameSec;
       }
@@ -563,6 +585,7 @@ async function bootPlayer() {
     });
     activeStepIdx = -1;
     activeLineIdx = -1;
+    activeBranch = '';
     lastLyricEl = null;
     lastNoteEl = null;
     keyboard.highlight(null, document.getElementById('kbdNoteInfo'));
@@ -816,10 +839,29 @@ async function bootPlayer() {
   function toggleLineLoop(lineIdx) {
     if (state.loopLineIdx === lineIdx) {
       state.loopLineIdx = null;
+      updateLoopUI();
+      return;
+    }
+    state.loopLineIdx = lineIdx;
+    let bounds = getLoopBounds();
+    if (!bounds && song.modes.length > 0) {
+      // Line is outside current partial practice mode — switch to a mode containing it
+      const targetMode = song.modes.find((m) =>
+        compileSongTimeline(song, m.id, state.transpose).steps.some((st) => st.lineIdx === lineIdx)
+      );
+      if (targetMode) {
+        stopPlayback();
+        state.mode = targetMode.id;
+        modeSelect.value = state.mode;
+        invalidateFallbackAudio();
+        rebuildTimeline();
+        bounds = getLoopBounds();
+      }
+    }
+    if (bounds) {
+      seekToBeat(bounds.startBeat, true);
     } else {
-      state.loopLineIdx = lineIdx;
-      const bounds = getLoopBounds();
-      if (bounds) seekToBeat(bounds.startBeat, true);
+      state.loopLineIdx = null;
     }
     updateLoopUI();
   }
@@ -890,7 +932,7 @@ async function bootPlayer() {
   document.getElementById('nextBarBtn').addEventListener('click', () => {
     const bpb = timeline.beatsPerBar;
     const nowB = getNowBeat();
-    seekToBeat(Math.min(timeline.totalBeats - bpb, (Math.floor(nowB / bpb) + 1) * bpb));
+    seekToBeat(Math.min(timeline.totalBeats - bpb, (Math.floor((nowB + 1e-4) / bpb) + 1) * bpb));
   });
 
   // Fallback <audio> bidirectional sync
@@ -967,7 +1009,7 @@ async function bootPlayer() {
     invalidateFallbackAudio();
     rebuildTimeline();
     updateLoopUI();
-    renderVisualAtBeat(0, false);
+    renderVisualAtBeat(0, true);
     if (wasPlaying) startPlayback(false);
   });
 
