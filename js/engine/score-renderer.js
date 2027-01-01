@@ -43,8 +43,12 @@ export function renderSongScore(song, containerEl, { onNoteClick, onToggleLoop }
 
   song.lines.forEach((line, lineIdx) => {
     const isSplitLine = !!line.hasSplit;
+    const hasLyrics = line.bars.some((bar) => {
+      const seq = bar.notes || bar.tailNotes || [];
+      return seq.some((n) => !!n.ly);
+    });
     const VB_W = 920;
-    const VB_H = isSplitLine ? 182 : 134;
+    const VB_H = isSplitLine ? 182 : (hasLyrics ? 138 : 120);
 
     const card = document.createElement('div');
     card.className = 'line-card';
@@ -93,12 +97,12 @@ export function renderSongScore(song, containerEl, { onNoteClick, onToggleLoop }
     const barWeights = line.bars.map(computeBarWeight);
     const totalWeight = barWeights.reduce((a, b) => a + b, 0);
 
-    const yMain = isSplitLine ? 84 : 68;
+    const yMain = isSplitLine ? 84 : (hasLyrics ? 72 : 76);
     const yV1 = 58;
     const yV2 = 120;
-    const yLyric = isSplitLine ? 162 : 116;
-    const yBarTop = isSplitLine ? 36 : 38;
-    const yBarBot = isSplitLine ? 132 : 86;
+    const yLyric = isSplitLine ? 162 : 120;
+    const yBarTop = isSplitLine ? 36 : (hasLyrics ? 42 : 44);
+    const yBarBot = isSplitLine ? 132 : (hasLyrics ? 92 : 94);
 
     // Optional top section bracket (e.g., 1段A · 2段B♭)
     if (line.bracket) {
@@ -259,6 +263,29 @@ export function renderSongScore(song, containerEl, { onNoteClick, onToggleLoop }
             }
           }
 
+          // Articulation & technique marks (staccato ▾, trill tr, text mark 拨奏/拉奏/渐强/柔美)
+          const topClearY = yBase - 24 - (oct > 0 ? oct * 5.5 + 3 : 0);
+          if (n.staccato && n.p !== '-' && n.p !== '0') {
+            noteG.appendChild(svgEl('polygon', {
+              points: `${cx - 2.4},${topClearY - 5} ${cx + 2.4},${topClearY - 5} ${cx},${topClearY - 0.5}`,
+              fill: 'var(--fg)', opacity: 0.85,
+            }));
+          }
+          if (n.trill && n.p !== '-' && n.p !== '0') {
+            noteG.appendChild(svgEl('text', {
+              x: cx, y: Math.max(22, topClearY - (n.staccato ? 14 : 11)),
+              'font-size': 11, 'font-style': 'italic', 'font-weight': 700,
+              'text-anchor': 'middle', fill: 'var(--fg-muted)',
+            }, 'tr'));
+          }
+          if (n.mark) {
+            noteG.appendChild(svgEl('text', {
+              x: cx, y: n.trill ? 14 : 19,
+              'font-size': 11, 'font-weight': 700,
+              'text-anchor': 'middle', fill: 'var(--primary)',
+            }, n.mark));
+          }
+
           // Lyrics
           let lyricEl = null;
           if (showLyrics && n.ly) {
@@ -290,12 +317,12 @@ export function renderSongScore(song, containerEl, { onNoteClick, onToggleLoop }
             yTop: yBase - 26,
             yBandTop: isSplitBranch ? (yBase - 24) : (yBarTop - 8),
             yBandBot: isSplitBranch ? (yBase + 24) : (yBarBot + 12),
-            yBallBase: isSplitBranch ? (yBase - 21) : (yBase - 31),
-            ballArcMax: isSplitBranch ? 12 : 24,
+            yBallBase: isSplitBranch ? (yBase - 21) : (yBase - 33),
+            ballArcMax: isSplitBranch ? 12 : 22,
             el: noteG,
             lyricEl,
           });
-          barNoteCoords.set(`${bar.id}_${keyPrefix}_${idx}`, { x: cx, y: yBase });
+          barNoteCoords.set(`${bar.id}_${keyPrefix}_${idx}`, { x: cx, y: yBase, oct });
           coords.push({ n, cx, nX0, nX1, beatIdx: Math.floor(beatAccum + 1e-6) });
 
           beatAccum += n.d;
@@ -346,10 +373,10 @@ export function renderSongScore(song, containerEl, { onNoteClick, onToggleLoop }
 
       const drawSlur = (x1, x2, yArc, isTie = false) => {
         const span = Math.max(12, x2 - x1);
-        const lift = Math.min(18, 7 + span * 0.08);
+        const lift = Math.min(16, 6.5 + span * 0.075);
         const xm = (x1 + x2) / 2;
         layerMusic.appendChild(svgEl('path', {
-          d: `M ${x1} ${yArc} Q ${xm} ${yArc - lift} ${x2} ${yArc}`,
+          d: `M ${x1} ${yArc} Q ${xm} ${Math.max(4, yArc - lift)} ${x2} ${yArc}`,
           fill: 'none', stroke: 'var(--fg)', 'stroke-width': isTie ? 1.55 : 1.35,
           'stroke-linecap': 'round', opacity: 0.88,
         }));
@@ -401,8 +428,13 @@ export function renderSongScore(song, containerEl, { onNoteClick, onToggleLoop }
       } else {
         const coords = renderSequence(bar.notes, innerL, innerR, yMain, 'shared', layerMusic, 'n', true);
         (bar.slurs || []).forEach(([i0, i1]) => {
+          const spanSlice = coords.slice(i0, i1 + 1);
           const hasInteriorGrace = coords.slice(i0 + 1, i1 + 1).some((c) => !!c.n.gr);
-          drawSlur(coords[i0].cx, coords[i1].cx, hasInteriorGrace ? (yMain - 35) : (yMain - 25));
+          const maxOct = Math.max(0, ...spanSlice.map((c) => c.n.oct || 0));
+          const hasStac = spanSlice.some((c) => !!c.n.staccato);
+          let clearance = 25 + maxOct * 5.5 + (hasStac ? 6 : 0);
+          if (hasInteriorGrace) clearance = Math.max(clearance, 36);
+          drawSlur(coords[i0].cx, coords[i1].cx, yMain - clearance);
         });
       }
 
@@ -422,11 +454,12 @@ export function renderSongScore(song, containerEl, { onNoteClick, onToggleLoop }
       const p1 = barNoteCoords.get(`${cs.fromBar}_${cs.fromKey}`);
       const p2 = barNoteCoords.get(`${cs.toBar}_${cs.toKey}`);
       if (p1 && p2) {
-        const yArc = Math.min(p1.y, p2.y) - 27;
+        const maxOct = Math.max(0, p1.oct || 0, p2.oct || 0);
+        const yArc = Math.min(p1.y, p2.y) - (27 + maxOct * 5.5);
         const span = p2.x - p1.x;
-        const lift = Math.min(24, 10 + span * 0.08);
+        const lift = Math.min(20, 9 + span * 0.07);
         layerMusic.appendChild(svgEl('path', {
-          d: `M ${p1.x} ${yArc} Q ${(p1.x + p2.x) / 2} ${yArc - lift} ${p2.x} ${yArc}`,
+          d: `M ${p1.x} ${yArc} Q ${(p1.x + p2.x) / 2} ${Math.max(4, yArc - lift)} ${p2.x} ${yArc}`,
           fill: 'none', stroke: 'var(--fg)', 'stroke-width': cs.isTie ? 1.65 : 1.4,
           'stroke-linecap': 'round', opacity: 0.9,
         }));
@@ -481,6 +514,7 @@ export function renderSongScore(song, containerEl, { onNoteClick, onToggleLoop }
 
 // Mini motif SVG for Home Library Song Cards (renders the opening 3-4 bars cleanly)
 export function renderMiniMotifSvg(motifBars) {
+  const hasLyrics = motifBars.some((b) => (b.notes || []).some((n) => !!n.ly));
   const W = 380;
   const H = 62;
   const svg = svgEl('svg', { viewBox: `0 0 ${W} ${H}`, class: 'w-full block', style: 'width:100%;height:auto;display:block;' });
@@ -488,12 +522,12 @@ export function renderMiniMotifSvg(motifBars) {
   const padX = 12;
   const stepX = (W - padX * 2) / Math.max(1, totalNotes + motifBars.length * 0.45);
   let x = padX;
-  const yBase = 34;
+  const yBase = hasLyrics ? 34 : 39;
 
   motifBars.forEach((bar, bIdx) => {
     if (bIdx > 0) {
       svg.appendChild(svgEl('line', {
-        x1: x - stepX * 0.16, y1: 14, x2: x - stepX * 0.16, y2: 44,
+        x1: x - stepX * 0.16, y1: yBase - 20, x2: x - stepX * 0.16, y2: yBase + 10,
         stroke: 'var(--fg-muted)', 'stroke-width': 1.1, opacity: 0.6,
       }));
       x += stepX * 0.25;
@@ -520,23 +554,28 @@ export function renderMiniMotifSvg(motifBars) {
       if (n.u >= 2) {
         svg.appendChild(svgEl('line', { x1: cx - 5.5, y1: yBase + 6, x2: cx + 5.5, y2: yBase + 6, stroke: 'var(--fg)', 'stroke-width': 1.2 }));
       }
-      if (n.oct === -1 && n.p !== '-') {
-        svg.appendChild(svgEl('circle', { cx, cy: yBase + (n.u ? 10.5 : 6), r: 1.5, fill: 'var(--fg)' }));
+      const oct = n.oct || 0;
+      if (oct < 0 && n.p !== '-' && n.p !== '0') {
+        svg.appendChild(svgEl('circle', { cx, cy: yBase + (n.u >= 2 ? 10.5 : (n.u ? 8.5 : 6)), r: 1.5, fill: 'var(--fg)' }));
+      } else if (oct > 0 && n.p !== '-' && n.p !== '0') {
+        svg.appendChild(svgEl('circle', { cx, cy: yBase - 16, r: 1.5, fill: 'var(--fg)' }));
       }
       if (n.ly) {
         svg.appendChild(svgEl('text', {
           class: 'lyric-text', x: cx, y: 55, 'font-size': 11.5, 'text-anchor': 'middle', fill: 'var(--fg-muted)',
         }, n.ly));
       }
-      barCoords.push(cx);
+      barCoords.push({ cx, oct });
       x += stepX;
     });
     (bar.slurs || []).forEach(([i0, i1]) => {
-      const x1 = barCoords[i0];
-      const x2 = barCoords[i1];
-      if (x1 !== undefined && x2 !== undefined) {
+      const c1 = barCoords[i0];
+      const c2 = barCoords[i1];
+      if (c1 !== undefined && c2 !== undefined) {
+        const liftUp = Math.max(c1.oct, c2.oct) > 0 ? 4 : 0;
+        const yArc = yBase - 17 - liftUp;
         svg.appendChild(svgEl('path', {
-          d: `M ${x1} 17 Q ${(x1 + x2) / 2} 9 ${x2} 17`,
+          d: `M ${c1.cx} ${yArc} Q ${(c1.cx + c2.cx) / 2} ${yArc - 8} ${c2.cx} ${yArc}`,
           fill: 'none', stroke: 'var(--primary)', 'stroke-width': 1.15, opacity: 0.78,
         }));
       }

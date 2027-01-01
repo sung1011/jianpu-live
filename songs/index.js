@@ -23,7 +23,6 @@ export const SONG_CATALOG = [
     baseRootMidi: 69,
     defaultTimbre: 'jinghu',
     excerpt: '梨花开，春带雨，梨花落，春入泥。此生只为一人去，道他君王情也痴…',
-    // Opening 4-bar motif for the Home Card SVG engraving & quick 6s preview
     motifBars: [
       {
         notes: [
@@ -60,6 +59,153 @@ export const SONG_CATALOG = [
       },
     ],
     loader: () => import('./lihuasong.js'),
+  },
+  {
+    id: 'molihua',
+    title: '茉莉花',
+    subtitle: '江苏民歌 · 江南经典五声小调',
+    composer: '江苏民歌',
+    arranger: '何仿',
+    lyricist: '',
+    category: '经典民歌',
+    tags: ['江苏民歌', '五声音阶', '江南', '4/4'],
+    difficulty: '入门',
+    keyDisplay: '1=C',
+    timeSignature: '4/4',
+    measures: 14,
+    durationLabel: '约 1:28',
+    defaultBpm: 76,
+    baseRootMidi: 60,
+    defaultTimbre: 'guzheng',
+    excerpt: '好一朵美丽的茉莉花，好一朵美丽的茉莉花，芬芳美丽满枝桠，又香又白人人夸…',
+    motifBars: [
+      {
+        notes: [
+          { p: '3', oct: 0, d: 1.0, u: 0, ly: '好' },
+          { p: '3', oct: 0, d: 0.5, u: 1, ly: '一' },
+          { p: '5', oct: 0, d: 0.5, u: 1, ly: '朵' },
+          { p: '6', oct: 0, d: 0.5, u: 1, ly: '美' },
+          { p: '1', oct: 1, d: 0.5, u: 1, ly: '丽' },
+          { p: '1', oct: 1, d: 0.5, u: 1, ly: '的' },
+          { p: '6', oct: 0, d: 0.5, u: 1 },
+        ],
+        slurs: [[5, 6]],
+      },
+      {
+        notes: [
+          { p: '5', oct: 0, d: 1.0, u: 0, ly: '茉' },
+          { p: '5', oct: 0, d: 0.5, u: 1, ly: '莉' },
+          { p: '6', oct: 0, d: 0.5, u: 1 },
+          { p: '5', oct: 0, d: 1.0, u: 0, ly: '花，' },
+          { p: '-', oct: 0, d: 1.0, u: 0 },
+        ],
+        slurs: [[1, 2]],
+      },
+    ],
+    loader: () => import('./molihua.js'),
+  },
+  {
+    id: 'liangxiao',
+    title: '良宵',
+    subtitle: '二胡独奏曲 · 又名《除夜小唱》（1928）',
+    composer: '刘天华',
+    lyricist: '',
+    category: '二胡名曲',
+    tags: ['二胡', '刘天华', '1=D (1 5弦)', '2/4'],
+    difficulty: '进阶',
+    keyDisplay: '1=D',
+    timeSignature: '2/4',
+    measures: 64,
+    durationLabel: '约 2:47',
+    defaultBpm: 92,
+    baseRootMidi: 62,
+    defaultTimbre: 'erhu',
+    excerpt: '刘天华 1928 年除夕即兴所作，旋律清新明朗、轻盈洒脱，以连弓与大跳描绘良宵欢聚之情…',
+    motifBars: [
+      {
+        notes: [
+          { p: '3', oct: 0, d: 1.0, u: 0 },
+          { p: '5', oct: 0, d: 1.0, u: 0 },
+        ],
+        slurs: [],
+      },
+      {
+        notes: [
+          { p: '6', oct: 0, d: 1.0, u: 0 },
+          { p: '1', oct: 0, d: 1.0, u: 0 },
+        ],
+        slurs: [],
+      },
+      {
+        notes: [
+          { p: '2', oct: 0, d: 1.0, u: 0 },
+          { p: '1', oct: 1, d: 0.5, u: 1 },
+          { p: '2', oct: 1, d: 0.5, u: 1 },
+        ],
+        slurs: [[1, 2]],
+      },
+      {
+        notes: [
+          { p: '6', oct: 0, d: 0.5, u: 1 },
+          { p: '1', oct: 1, d: 0.5, u: 1 },
+          { p: '5', oct: 0, d: 0.5, u: 1 },
+          { p: '5', oct: 0, d: 0.5, u: 1 },
+        ],
+        slurs: [[0, 1], [2, 3]],
+      },
+    ],
+    loader: () => import('./liangxiao.js'),
+  },
+  {
+    id: 'saima',
+    title: '赛马',
+    subtitle: '二胡独奏名曲 · 草原那达慕盛会',
+    composer: '黄海怀',
+    arranger: '沈利群',
+    lyricist: '',
+    category: '二胡名曲',
+    tags: ['二胡', '黄海怀', '拨奏·跳弓', '1=F (6 3弦)'],
+    difficulty: '高阶',
+    keyDisplay: '1=F',
+    timeSignature: '2/4',
+    measures: 118,
+    durationLabel: '约 1:41',
+    defaultBpm: 140,
+    baseRootMidi: 65,
+    defaultTimbre: 'erhu',
+    excerpt: '取材于蒙古族民歌《红旗歌》，融合快弓、跳弓、拨奏与马嘶华彩，尽显万马奔腾之气势…',
+    motifBars: [
+      {
+        notes: [
+          { p: '6', oct: 0, d: 1.5,  u: 0, dot: true },
+          { p: '3', oct: 0, d: 0.25, u: 2 },
+          { p: '5', oct: 0, d: 0.25, u: 2 },
+        ],
+        slurs: [[0, 2]],
+      },
+      {
+        notes: [
+          { p: '6', oct: 0, d: 1.5,  u: 0, dot: true },
+          { p: '3', oct: 0, d: 0.25, u: 2 },
+          { p: '5', oct: 0, d: 0.25, u: 2 },
+        ],
+        slurs: [[0, 2]],
+      },
+      {
+        notes: [
+          { p: '6', oct: 0, d: 0.25, u: 2 },
+          { p: '5', oct: 0, d: 0.25, u: 2 },
+          { p: '3', oct: 0, d: 0.25, u: 2 },
+          { p: '5', oct: 0, d: 0.25, u: 2 },
+          { p: '6', oct: 0, d: 0.25, u: 2 },
+          { p: '5', oct: 0, d: 0.25, u: 2 },
+          { p: '3', oct: 0, d: 0.25, u: 2 },
+          { p: '5', oct: 0, d: 0.25, u: 2 },
+        ],
+        slurs: [[0, 3], [4, 7]],
+      },
+    ],
+    loader: () => import('./saima.js'),
   },
 ];
 

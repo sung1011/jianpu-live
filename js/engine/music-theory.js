@@ -86,6 +86,52 @@ export function indexSongBars(song) {
   return { barMap, totalBars };
 }
 
+export function computeSongMidiRange(song, transposeSemitones = 0) {
+  const baseRoot = song.baseRootMidi ?? 60;
+  let minM = Infinity;
+  let maxM = -Infinity;
+  const keyOffsets = [...new Set((song.modes || []).flatMap((m) => m.sections.map((s) => s.keyOffset || 0)))];
+  if (!keyOffsets.length) keyOffsets.push(0);
+
+  const visitNotes = (notes) => {
+    for (const n of notes || []) {
+      if (n.p === '0' || n.p === '-') continue;
+      for (const ko of keyOffsets) {
+        const m = degreeToMidi(n.p, n.oct || 0, baseRoot + ko + transposeSemitones, n.acc || '');
+        if (m !== null) {
+          if (m < minM) minM = m;
+          if (m > maxM) maxM = m;
+        }
+      }
+    }
+  };
+
+  for (const line of song.lines || []) {
+    for (const bar of line.bars || []) {
+      if (bar.split) {
+        visitNotes(bar.split.v1);
+        visitNotes(bar.split.v2);
+      } else if (bar.splitBeat1) {
+        visitNotes(bar.splitBeat1.v1);
+        visitNotes(bar.splitBeat1.v2);
+        visitNotes(bar.tailNotes);
+      } else {
+        visitNotes(bar.notes);
+      }
+    }
+  }
+
+  if (!Number.isFinite(minM) || !Number.isFinite(maxM)) {
+    return { minMidi: 57, maxMidi: 81 };
+  }
+  const isBlack = (m) => [1, 3, 6, 8, 10].includes(((m % 12) + 12) % 12);
+  let lo = Math.min(minM - 2, maxM - 24);
+  let hi = Math.max(maxM + 2, lo + 24);
+  while (isBlack(lo)) lo--;
+  while (isBlack(hi)) hi++;
+  return { minMidi: Math.max(36, lo), maxMidi: Math.min(96, hi) };
+}
+
 export function compileSongTimeline(song, modeId, transposeSemitones = 0) {
   const { barMap, totalBars } = indexSongBars(song);
   const mode = (song.modes || []).find((m) => m.id === modeId) || song.modes[0];
@@ -94,6 +140,7 @@ export function compileSongTimeline(song, modeId, transposeSemitones = 0) {
 
   const steps = [];
   const soundEvents = [];
+  const accompEvents = [];
   const sections = [];
   const barBeats = [];
   let cursorBeat = 0;
@@ -125,6 +172,25 @@ export function compileSongTimeline(song, modeId, transposeSemitones = 0) {
         chord: bar.chord || [0, 4, 7],
       });
 
+      // Optional accompaniment melodic counterpoint (e.g. Yangqin melody during Erhu pizzicato)
+      if (Array.isArray(bar.accompNotes) && bar.accompNotes.length > 0) {
+        let aCursor = barStartBeat;
+        bar.accompNotes.forEach((an) => {
+          if (an.p !== '0' && an.p !== '-') {
+            const aMidi = degreeToMidi(an.p, an.oct || 0, keyRootMidi, an.acc || '');
+            if (aMidi !== null) {
+              accompEvents.push({
+                startBeat: aCursor,
+                durBeats: an.d,
+                midi: aMidi,
+                vel: an.vel ?? 0.16,
+              });
+            }
+          }
+          aCursor += an.d;
+        });
+      }
+
       notes.forEach((n) => {
         const stepStart = cursorBeat;
         const stepEnd = cursorBeat + n.d;
@@ -148,6 +214,10 @@ export function compileSongTimeline(song, modeId, transposeSemitones = 0) {
           gr: n.gr || null,
           isInterlude: !!n.isInterlude,
           tieFromPrev: !!n.tieFromPrev,
+          staccato: !!n.staccato,
+          pizz: !!n.pizz,
+          trill: !!n.trill,
+          mark: n.mark || '',
           startBeat: stepStart,
           endBeat: stepEnd,
           midi,
@@ -170,6 +240,9 @@ export function compileSongTimeline(song, modeId, transposeSemitones = 0) {
             midi,
             graceMidi,
             isInterlude: !!n.isInterlude,
+            staccato: !!n.staccato,
+            pizz: !!n.pizz,
+            trill: !!n.trill,
             lineIdx,
             barId,
             secIdx,
@@ -201,6 +274,7 @@ export function compileSongTimeline(song, modeId, transposeSemitones = 0) {
   return {
     steps,
     soundEvents,
+    accompEvents,
     totalBeats: cursorBeat,
     totalBars,
     beatsPerBar,

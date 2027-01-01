@@ -7,6 +7,7 @@ import {
   SOLFEGE_NAME,
   keyNameFromRoot,
   compileSongTimeline,
+  computeSongMidiRange,
 } from './music-theory.js';
 import { renderSongScore, renderPianoKeyboard } from './score-renderer.js';
 import {
@@ -76,10 +77,10 @@ async function bootPlayer() {
   document.getElementById('sheetTitle').textContent = song.title;
   document.getElementById('sheetSubtitle').textContent = song.subtitle || '';
   document.getElementById('sheetComposer').textContent = `${song.composer} 曲`;
-  document.getElementById('sheetLyricist').textContent = song.lyricist ? `${song.lyricist} 词` : '';
+  document.getElementById('sheetLyricist').textContent = song.lyricist ? `${song.lyricist} 词` : (song.arranger ? `${song.arranger} 改编` : '');
   document.getElementById('sheetTimeNum').textContent = String(song.timeSignature.beats);
   document.getElementById('sheetTimeDen').textContent = String(song.timeSignature.beatValue);
-  document.getElementById('sheetPreludeLabel').textContent = song.preludeText || '前奏';
+  document.getElementById('sheetPreludeLabel').textContent = song.preludeText || '乐谱';
 
   const notesCard = document.getElementById('practiceNotesCard');
   if (song.notesHint && notesCard) {
@@ -157,6 +158,7 @@ async function bootPlayer() {
   let anchorBeat = 0;
   let countInUntilWall = 0;
   let nextSoundIdx = 0;
+  let nextAccompIdx = 0;
   let nextBarIdx = 0;
   let nextMetroBeat = 0;
 
@@ -170,15 +172,16 @@ async function bootPlayer() {
   let lastLyricEl = null;
   let lastNoteEl = null;
 
-  // Render SVG Score & Live Keyboard
+  // Render SVG Score & Live Keyboard (dynamically matched to song pitch range)
   const { noteGeom, lineUIs } = renderSongScore(song, document.getElementById('scoreContainer'), {
     onNoteClick: (domKey) => seekToDomKey(domKey),
     onToggleLoop: (lineIdx) => toggleLineLoop(lineIdx),
   });
 
-  const keyboard = renderPianoKeyboard(document.getElementById('pianoSvg'), {
-    minMidi: 57,
-    maxMidi: 81,
+  const kbdRange = computeSongMidiRange(song, state.transpose);
+  let keyboard = renderPianoKeyboard(document.getElementById('pianoSvg'), {
+    minMidi: kbdRange.minMidi,
+    maxMidi: kbdRange.maxMidi,
     onKeyClick: (midi) => {
       keyboard.highlight(midi, document.getElementById('kbdNoteInfo'));
       const ctx = audio.ensureContext();
@@ -236,6 +239,9 @@ async function bootPlayer() {
   function syncSchedulerIndices(fromBeat) {
     nextSoundIdx = timeline.soundEvents.findIndex((ev) => ev.startBeat >= fromBeat - 0.001);
     if (nextSoundIdx === -1) nextSoundIdx = timeline.soundEvents.length;
+    const accompEvents = timeline.accompEvents || [];
+    nextAccompIdx = accompEvents.findIndex((ev) => ev.startBeat >= fromBeat - 0.001);
+    if (nextAccompIdx === -1) nextAccompIdx = accompEvents.length;
     nextBarIdx = timeline.barBeats.findIndex((b) => b.beat >= fromBeat - 0.001);
     if (nextBarIdx === -1) nextBarIdx = timeline.barBeats.length;
     nextMetroBeat = Math.ceil(fromBeat - 0.001);
@@ -449,10 +455,32 @@ async function bootPlayer() {
         const durSec = Math.min(ev.durBeats, maxScheduleBeat - ev.startBeat) * secPerBeat;
         const vel = ev.isInterlude ? 0.27 : 0.38;
         try {
-          audio.triggerMelodyNote(state.timbre, ev.midi, ev.graceMidi, audioNow + Math.max(0.002, deltaSec), durSec, vel);
+          audio.triggerMelodyNote(
+            state.timbre,
+            ev.midi,
+            ev.graceMidi,
+            audioNow + Math.max(0.002, deltaSec),
+            durSec,
+            vel,
+            { staccato: ev.staccato, pizz: ev.pizz, trill: ev.trill }
+          );
         } catch (_) {}
       }
       nextSoundIdx++;
+    }
+
+    const accompEvents = timeline.accompEvents || [];
+    while (nextAccompIdx < accompEvents.length) {
+      const ae = accompEvents[nextAccompIdx];
+      if (ae.startBeat >= maxScheduleBeat - 0.001) break;
+      if (ae.startBeat > horizonBeat) break;
+      const deltaSec = (ae.startBeat - nowBeat) * secPerBeat;
+      if (state.accompaniment && deltaSec >= -0.05) {
+        try {
+          audio.triggerYangqinNote(ae.midi, audioNow + Math.max(0.002, deltaSec), ae.durBeats * secPerBeat, ae.vel ?? 0.16);
+        } catch (_) {}
+      }
+      nextAccompIdx++;
     }
 
     while (nextBarIdx < timeline.barBeats.length) {
@@ -568,7 +596,15 @@ async function bootPlayer() {
     const strip = document.getElementById('liveLyricStrip');
     const lineLyricSteps = timeline.steps.filter((s) => s.lineIdx === step.lineIdx && s.secIdx === step.secIdx && s.ly);
     if (!lineLyricSteps.length) {
-      strip.textContent = step.isInterlude ? `（${step.branch === 'v2' ? '2段长音过门' : '1段过门'}）` : '';
+      if (step.isInterlude) {
+        strip.textContent = `（${step.branch === 'v2' ? '2段长音过门' : '1段过门'}）`;
+        return;
+      }
+      const lineLabel = song.lines[step.lineIdx]?.label || `第 ${step.lineIdx + 1} 行`;
+      const techBadge = step.pizz
+        ? '<span class="tag tag-accent" style="margin-right:8px;">拨奏</span>'
+        : (step.staccato ? '<span class="tag tag-gold" style="margin-right:8px;">跳弓 / 顿音</span>' : '');
+      strip.innerHTML = `${techBadge}<span style="color: var(--fg); font-weight: 600;">${lineLabel}</span>`;
       return;
     }
     let activeLyricStep = null;
@@ -692,7 +728,7 @@ async function bootPlayer() {
       }
       const pitchEl = document.getElementById('pitchReadout');
       if (soundingMidi !== null && step.p !== '0') {
-        const octMark = soundingOct < 0 ? '̣' : (soundingOct > 0 ? '̇' : '');
+        const octMark = soundingOct <= -2 ? '̤' : (soundingOct === -1 ? '̣' : (soundingOct === 1 ? '̇' : (soundingOct >= 2 ? '̈' : '')));
         pitchEl.textContent = `${soundingDeg}${octMark} ${SOLFEGE_NAME[soundingDeg] || ''}`;
         keyboard.highlight(soundingMidi, document.getElementById('kbdNoteInfo'));
       } else {
@@ -807,7 +843,9 @@ async function bootPlayer() {
 
   function updateSheetKeyDisplay() {
     const keys = [...new Set(timeline.sections.map((s) => keyNameFromRoot(s.keyRootMidi)))];
-    document.getElementById('sheetKeyLabel').textContent = keys.length > 1 ? `1=${keys.join('–')}` : `1=${keys[0]}`;
+    const baseText = keys.length > 1 ? `1=${keys.join('–')}` : `1=${keys[0]}`;
+    const suffix = (state.transpose === 0 && song.stringHint) ? ` (${song.stringHint})` : '';
+    document.getElementById('sheetKeyLabel').textContent = baseText + suffix;
   }
 
   function exportWavFile() {
@@ -947,6 +985,18 @@ async function bootPlayer() {
     const curB = getNowBeat();
     if (wasPlaying) pausePlayback();
     state.transpose = Number(e.target.value);
+    const nextRange = computeSongMidiRange(song, state.transpose);
+    keyboard = renderPianoKeyboard(document.getElementById('pianoSvg'), {
+      minMidi: nextRange.minMidi,
+      maxMidi: nextRange.maxMidi,
+      onKeyClick: (midi) => {
+        keyboard.highlight(midi, document.getElementById('kbdNoteInfo'));
+        const ctx = audio.ensureContext();
+        if (ctx && ctx.state === 'running') {
+          try { audio.triggerMelodyNote(state.timbre, midi, null, ctx.currentTime + 0.01, 0.55, 0.34); } catch (_) {}
+        }
+      },
+    });
     invalidateFallbackAudio();
     rebuildTimeline();
     renderVisualAtBeat(curB, false);

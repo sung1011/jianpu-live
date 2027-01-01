@@ -6,6 +6,7 @@
 import { midiToFreq } from './music-theory.js';
 
 export const TIMBRE_OPTIONS = [
+  { id: 'erhu',    label: '二胡醇厚（丝弦韵味·揉弦/拨弦）' },
   { id: 'jinghu',  label: '京胡戏韵（弓弦滑音·揉弦）' },
   { id: 'dizi',    label: '竹笛清音（气息·清越）' },
   { id: 'guzheng', label: '古筝弹拨（古韵·清脆）' },
@@ -109,14 +110,62 @@ export class ScoreAudioEngine {
     }
   }
 
-  triggerMelodyNote(timbre, midi, graceMidi, startTime, durSec, velocity = 0.36) {
+  triggerMelodyNote(timbre, midi, graceMidi, startTime, durSec, velocity = 0.36, opts = {}) {
     if (!this._canSchedule() || midi === null || durSec <= 0.01) return;
     const ctx = this.ctx;
     const freq = midiToFreq(midi);
     const graceFreq = graceMidi !== null ? midiToFreq(graceMidi) : null;
-    const graceLen = graceFreq ? Math.min(0.11, durSec * 0.26) : 0;
+    const graceLen = graceFreq ? Math.min(0.095, durSec * 0.28) : 0;
+    const isPizz = !!opts.pizz;
+    const isStaccato = !!opts.staccato;
+    const isTrill = !!opts.trill;
 
-    if (timbre === 'jinghu') {
+    // Pizzicato (拨奏) override for bowed instruments
+    if (isPizz && (timbre === 'erhu' || timbre === 'jinghu')) {
+      const osc1 = ctx.createOscillator();
+      const osc2 = ctx.createOscillator();
+      osc1.type = 'triangle';
+      osc2.type = 'sine';
+      osc1.frequency.setValueAtTime(freq * 1.012, startTime);
+      osc1.frequency.exponentialRampToValueAtTime(freq, startTime + 0.025);
+      osc2.frequency.setValueAtTime(freq * 2, startTime);
+
+      const bp = ctx.createBiquadFilter();
+      bp.type = 'peaking';
+      bp.frequency.value = 680;
+      bp.Q.value = 1.6;
+      bp.gain.value = 5.0;
+
+      const lp = ctx.createBiquadFilter();
+      lp.type = 'lowpass';
+      lp.frequency.setValueAtTime(Math.min(3400, freq * 5.2), startTime);
+      lp.frequency.exponentialRampToValueAtTime(Math.max(420, freq * 1.4), startTime + 0.22);
+
+      const env = ctx.createGain();
+      const tail = Math.min(0.32, Math.max(0.18, durSec * 1.2));
+      env.gain.setValueAtTime(0.0001, startTime);
+      env.gain.linearRampToValueAtTime(velocity * 1.05, startTime + 0.004);
+      env.gain.exponentialRampToValueAtTime(velocity * 0.22, startTime + 0.075);
+      env.gain.exponentialRampToValueAtTime(0.0001, startTime + tail);
+
+      const g1 = ctx.createGain(); g1.gain.value = 0.82;
+      const g2 = ctx.createGain(); g2.gain.value = 0.20;
+      osc1.connect(g1); osc2.connect(g2);
+      g1.connect(bp); g2.connect(bp);
+      bp.connect(lp); lp.connect(env);
+      env.connect(this.masterGain);
+      if (this.reverbSend) env.connect(this.reverbSend);
+
+      osc1.start(startTime); osc2.start(startTime);
+      osc1.stop(startTime + tail + 0.03);
+      osc2.stop(startTime + tail + 0.03);
+      return;
+    }
+
+    const effDur = isStaccato ? Math.max(0.045, durSec * 0.52) : durSec;
+
+    if (timbre === 'erhu' || timbre === 'jinghu') {
+      const isErhu = timbre === 'erhu';
       const osc1 = ctx.createOscillator();
       const osc2 = ctx.createOscillator();
       osc1.type = 'sawtooth';
@@ -125,50 +174,67 @@ export class ScoreAudioEngine {
       if (graceFreq) {
         osc1.frequency.setValueAtTime(graceFreq, startTime);
         osc1.frequency.exponentialRampToValueAtTime(freq, startTime + graceLen);
-        osc2.frequency.setValueAtTime(graceFreq * 1.002, startTime);
-        osc2.frequency.exponentialRampToValueAtTime(freq * 1.002, startTime + graceLen);
+        osc2.frequency.setValueAtTime(graceFreq * 1.0015, startTime);
+        osc2.frequency.exponentialRampToValueAtTime(freq * 1.0015, startTime + graceLen);
+      } else if (effDur >= 0.16 && !isStaccato) {
+        osc1.frequency.setValueAtTime(freq * (isErhu ? 0.994 : 0.992), startTime);
+        osc1.frequency.exponentialRampToValueAtTime(freq, startTime + Math.min(0.038, effDur * 0.22));
+        osc2.frequency.setValueAtTime(freq * 1.0015, startTime);
       } else {
-        osc1.frequency.setValueAtTime(freq * 0.992, startTime);
-        osc1.frequency.exponentialRampToValueAtTime(freq, startTime + Math.min(0.045, durSec * 0.25));
-        osc2.frequency.setValueAtTime(freq * 1.002, startTime);
+        osc1.frequency.setValueAtTime(freq, startTime);
+        osc2.frequency.setValueAtTime(freq * 1.0015, startTime);
       }
 
-      if (durSec > 0.38) {
+      if (isTrill && effDur > 0.16) {
+        const trillUpper = midiToFreq(midi + 2);
+        const stepT = 0.055;
+        let tCur = startTime + graceLen;
+        let hi = true;
+        while (tCur < startTime + effDur - 0.04) {
+          const targetF = hi ? trillUpper : freq;
+          osc1.frequency.setValueAtTime(targetF, tCur);
+          osc2.frequency.setValueAtTime(targetF * 1.0015, tCur);
+          hi = !hi;
+          tCur += stepT;
+        }
+        osc1.frequency.setValueAtTime(freq, startTime + effDur - 0.03);
+        osc2.frequency.setValueAtTime(freq * 1.0015, startTime + effDur - 0.03);
+      } else if (effDur > 0.36 && !isStaccato) {
         const lfo = ctx.createOscillator();
         const lfoGain = ctx.createGain();
-        lfo.frequency.value = 5.3;
-        const vibStart = startTime + Math.min(0.28, durSec * 0.35);
+        lfo.frequency.value = isErhu ? 5.6 : 5.3;
+        const vibStart = startTime + Math.min(0.24, effDur * 0.32);
         lfoGain.gain.setValueAtTime(0, startTime);
         lfoGain.gain.setValueAtTime(0, vibStart);
-        lfoGain.gain.linearRampToValueAtTime(freq * 0.011, vibStart + 0.22);
+        lfoGain.gain.linearRampToValueAtTime(freq * (isErhu ? 0.012 : 0.011), vibStart + 0.20);
         lfo.connect(lfoGain);
         lfoGain.connect(osc1.frequency);
         lfoGain.connect(osc2.frequency);
         lfo.start(startTime);
-        lfo.stop(startTime + durSec + 0.25);
+        lfo.stop(startTime + effDur + 0.22);
       }
 
       const lp = ctx.createBiquadFilter();
       lp.type = 'lowpass';
-      lp.frequency.setValueAtTime(Math.min(3200, freq * 4.2), startTime);
-      lp.Q.value = 1.4;
+      lp.frequency.setValueAtTime(Math.min(isErhu ? 2600 : 3200, freq * (isErhu ? 3.5 : 4.2)), startTime);
+      lp.Q.value = isErhu ? 1.15 : 1.4;
 
       const body = ctx.createBiquadFilter();
       body.type = 'peaking';
-      body.frequency.value = 1150;
-      body.Q.value = 2.2;
-      body.gain.value = 4.5;
+      body.frequency.value = isErhu ? 920 : 1150;
+      body.Q.value = isErhu ? 1.8 : 2.2;
+      body.gain.value = isErhu ? 5.2 : 4.5;
 
       const env = ctx.createGain();
-      const atk = Math.min(0.048, durSec * 0.22);
-      const rel = Math.min(0.16, durSec * 0.35);
+      const atk = isStaccato ? 0.010 : Math.min(isErhu ? 0.032 : 0.045, effDur * 0.20);
+      const rel = isStaccato ? 0.045 : Math.min(0.14, effDur * 0.32);
       env.gain.setValueAtTime(0.0001, startTime);
-      env.gain.linearRampToValueAtTime(velocity * 0.85, startTime + atk);
-      env.gain.setValueAtTime(velocity * 0.78, Math.max(startTime + atk, startTime + durSec - 0.04));
-      env.gain.exponentialRampToValueAtTime(0.0001, startTime + durSec + rel);
+      env.gain.linearRampToValueAtTime(velocity * 0.86, startTime + atk);
+      env.gain.setValueAtTime(velocity * 0.78, Math.max(startTime + atk, startTime + effDur - Math.min(0.035, effDur * 0.25)));
+      env.gain.exponentialRampToValueAtTime(0.0001, startTime + effDur + rel);
 
-      const g1 = ctx.createGain(); g1.gain.value = 0.52;
-      const g2 = ctx.createGain(); g2.gain.value = 0.65;
+      const g1 = ctx.createGain(); g1.gain.value = isErhu ? 0.44 : 0.52;
+      const g2 = ctx.createGain(); g2.gain.value = isErhu ? 0.74 : 0.65;
       osc1.connect(g1); osc2.connect(g2);
       g1.connect(lp); g2.connect(lp);
       lp.connect(body);
@@ -177,8 +243,8 @@ export class ScoreAudioEngine {
       if (this.reverbSend) env.connect(this.reverbSend);
 
       osc1.start(startTime); osc2.start(startTime);
-      osc1.stop(startTime + durSec + rel + 0.04);
-      osc2.stop(startTime + durSec + rel + 0.04);
+      osc1.stop(startTime + effDur + rel + 0.04);
+      osc2.stop(startTime + effDur + rel + 0.04);
 
     } else if (timbre === 'dizi') {
       const osc1 = ctx.createOscillator();
@@ -365,6 +431,42 @@ export class ScoreAudioEngine {
     });
   }
 
+  triggerYangqinNote(midi, startTime, durSec, velocity = 0.16) {
+    if (!this._canSchedule() || midi === null) return;
+    const ctx = this.ctx;
+    const f = midiToFreq(midi);
+    const osc1 = ctx.createOscillator();
+    const osc2 = ctx.createOscillator();
+    osc1.type = 'triangle';
+    osc2.type = 'sine';
+    osc1.frequency.setValueAtTime(f, startTime);
+    osc2.frequency.setValueAtTime(f * 2, startTime);
+
+    const lp = ctx.createBiquadFilter();
+    lp.type = 'lowpass';
+    lp.frequency.setValueAtTime(Math.min(5200, f * 5.5), startTime);
+    lp.frequency.exponentialRampToValueAtTime(Math.max(520, f * 1.6), startTime + Math.min(0.45, durSec + 0.22));
+
+    const g1 = ctx.createGain(); g1.gain.value = 0.78;
+    const g2 = ctx.createGain(); g2.gain.value = 0.22;
+    const env = ctx.createGain();
+    const tail = Math.min(0.55, Math.max(0.20, durSec + 0.22));
+    env.gain.setValueAtTime(0.0001, startTime);
+    env.gain.linearRampToValueAtTime(velocity, startTime + 0.005);
+    env.gain.exponentialRampToValueAtTime(velocity * 0.26, startTime + 0.09);
+    env.gain.exponentialRampToValueAtTime(0.0001, startTime + tail);
+
+    osc1.connect(g1); osc2.connect(g2);
+    g1.connect(lp); g2.connect(lp);
+    lp.connect(env);
+    env.connect(this.masterGain);
+    if (this.reverbSend) env.connect(this.reverbSend);
+
+    osc1.start(startTime); osc2.start(startTime);
+    osc1.stop(startTime + tail + 0.03);
+    osc2.stop(startTime + tail + 0.03);
+  }
+
   triggerWoodblock(startTime, isStrong) {
     if (!this._canSchedule()) return;
     const ctx = this.ctx;
@@ -438,15 +540,25 @@ export async function renderTimelineAudioBuffer(
     const t = songStartSec + ev.startBeat * secPerBeat;
     const durSec = ev.durBeats * secPerBeat;
     const vel = ev.isInterlude ? 0.25 : 0.36;
-    engine.triggerMelodyNote(timbre, ev.midi, ev.graceMidi, t, durSec, vel);
+    engine.triggerMelodyNote(timbre, ev.midi, ev.graceMidi, t, durSec, vel, {
+      staccato: ev.staccato,
+      pizz: ev.pizz,
+      trill: ev.trill,
+    });
   }
 
-  // Accompaniment chords
+  // Accompaniment chords & optional Yangqin melody counterpoint
   if (accompaniment) {
     for (let bIdx = 0; bIdx < timeline.barBeats.length; bIdx++) {
       const b = timeline.barBeats[bIdx];
       const t = songStartSec + b.beat * secPerBeat;
       engine.triggerAccompChord(b.keyRootMidi, b.chord, t, beatsPerBar * secPerBeat);
+    }
+    const accompEvents = timeline.accompEvents || [];
+    for (let ai = 0; ai < accompEvents.length; ai++) {
+      const ae = accompEvents[ai];
+      const t = songStartSec + ae.startBeat * secPerBeat;
+      engine.triggerYangqinNote(ae.midi, t, ae.durBeats * secPerBeat, ae.vel ?? 0.16);
     }
   }
 
@@ -507,17 +619,25 @@ export function synthesizeTimelineWavBlob(timeline, { bpm, timbre, accompaniment
     const ev = timeline.soundEvents[idx];
     if (ev.midi === null) continue;
     const startSample = Math.floor(ev.startBeat * secPerBeat * sampleRate);
-    const durSec = ev.durBeats * secPerBeat;
-    const isPlucked = timbre === 'guzheng' || timbre === 'piano';
-    const noteSec = isPlucked ? Math.max(0.55, Math.min(2.0, durSec + 0.55)) : (durSec + 0.14);
+    const rawDurSec = ev.durBeats * secPerBeat;
+    const isPizz = !!ev.pizz && (timbre === 'erhu' || timbre === 'jinghu');
+    const isStaccato = !!ev.staccato;
+    const isTrill = !!ev.trill;
+    const durSec = isStaccato ? Math.max(0.045, rawDurSec * 0.52) : rawDurSec;
+    const isPlucked = isPizz || timbre === 'guzheng' || timbre === 'piano';
+    const noteSec = isPizz
+      ? Math.min(0.32, Math.max(0.18, rawDurSec * 1.2))
+      : (isPlucked ? Math.max(0.55, Math.min(2.0, durSec + 0.55)) : (durSec + (isStaccato ? 0.05 : 0.14)));
     const nLen = Math.min(totalSamples - startSample, Math.floor(noteSec * sampleRate));
     if (nLen <= 0) continue;
 
     const fTarget = midiToFreq(ev.midi);
+    const fTrill = midiToFreq(ev.midi + 2);
     const fGrace = ev.graceMidi !== null ? midiToFreq(ev.graceMidi) : null;
-    const graceSec = fGrace ? Math.min(0.11, durSec * 0.25) : 0;
-    const amp = ev.isInterlude ? 0.25 : 0.34;
-    const atkSec = isPlucked ? 0.006 : Math.min(0.045, durSec * 0.22);
+    const graceSec = fGrace ? Math.min(0.095, durSec * 0.28) : 0;
+    const amp = ev.isInterlude ? 0.25 : (isPizz ? 0.36 : 0.34);
+    const atkSec = isPlucked ? 0.005 : (isStaccato ? 0.010 : Math.min(0.038, durSec * 0.20));
+    const relSec = isStaccato ? 0.05 : 0.14;
     let phase = 0;
 
     for (let i = 0; i < nLen; i++) {
@@ -525,26 +645,34 @@ export function synthesizeTimelineWavBlob(timeline, { bpm, timbre, accompaniment
       let f = fTarget;
       if (fGrace && t < graceSec) {
         f = fGrace * Math.pow(fTarget / fGrace, t / graceSec);
-      }
-      if (!isPlucked && durSec > 0.36 && t > 0.26) {
-        const vDepth = Math.min(1, (t - 0.26) / 0.22) * (timbre === 'jinghu' ? 0.010 : 0.007);
-        f *= 1 + Math.sin(TWO_PI * 5.3 * t) * vDepth;
+      } else if (isTrill && !isPlucked && durSec > 0.16 && t < durSec - 0.03) {
+        f = (Math.floor((t - graceSec) / 0.055) % 2 === 0) ? fTrill : fTarget;
+      } else if (!isPlucked && !isStaccato && durSec > 0.36 && t > 0.24) {
+        const vDepth = Math.min(1, (t - 0.24) / 0.20) * (timbre === 'erhu' ? 0.011 : (timbre === 'jinghu' ? 0.010 : 0.007));
+        f *= 1 + Math.sin(TWO_PI * 5.5 * t) * vDepth;
       }
       phase += TWO_PI * f / sampleRate;
 
       let env;
-      if (isPlucked) {
+      if (isPizz) {
+        env = t < atkSec ? (t / atkSec) : Math.exp(-(t - atkSec) * 14.5);
+      } else if (isPlucked) {
         env = t < atkSec ? (t / atkSec) : Math.exp(-(t - atkSec) * (timbre === 'guzheng' ? 3.0 : 2.3));
       } else if (t < atkSec) {
         env = t / atkSec;
       } else if (t < durSec) {
         env = 0.92;
       } else {
-        env = 0.92 * Math.max(0, 1 - (t - durSec) / 0.14);
+        env = 0.92 * Math.max(0, 1 - (t - durSec) / relSec);
       }
 
       let sig;
-      if (timbre === 'jinghu') {
+      if (isPizz) {
+        const bright = Math.exp(-t * 16.0);
+        sig = Math.sin(phase) * 0.78 + Math.sin(phase * 2) * (0.20 * bright + 0.05);
+      } else if (timbre === 'erhu') {
+        sig = Math.sin(phase) * 0.62 + Math.sin(phase * 2) * 0.24 + Math.sin(phase * 3) * 0.10 + Math.sin(phase * 4) * 0.04;
+      } else if (timbre === 'jinghu') {
         sig = Math.sin(phase) * 0.56 + Math.sin(phase * 2) * 0.27 + Math.sin(phase * 3) * 0.12 + Math.sin(phase * 4) * 0.05;
       } else if (timbre === 'dizi') {
         sig = Math.sin(phase) * 0.84 + Math.sin(phase * 2) * 0.13 + Math.sin(phase * 3) * 0.03;
@@ -576,6 +704,25 @@ export function synthesizeTimelineWavBlob(timeline, { bpm, timbre, accompaniment
           const env = t < 0.025 ? (t / 0.025) : Math.exp(-(t - 0.025) * 1.75);
           buf[startS + i] += (Math.sin(w * i) * 0.9 + Math.sin(w * 2 * i) * 0.1) * env * peak;
         }
+      }
+    }
+
+    // Optional Yangqin accompaniment melody counterpoint (e.g. Saima pizzicato section)
+    const accompEvents = timeline.accompEvents || [];
+    for (let ai = 0; ai < accompEvents.length; ai++) {
+      const ae = accompEvents[ai];
+      const startS = Math.floor(ae.startBeat * secPerBeat * sampleRate);
+      const durSec = Math.min(0.55, Math.max(0.20, ae.durBeats * secPerBeat + 0.22));
+      const nLen = Math.min(totalSamples - startS, Math.floor(durSec * sampleRate));
+      if (nLen <= 0) continue;
+      const f = midiToFreq(ae.midi);
+      const w = TWO_PI * f / sampleRate;
+      const peak = ae.vel ?? 0.16;
+      for (let i = 0; i < nLen; i++) {
+        const t = i / sampleRate;
+        const env = t < 0.005 ? (t / 0.005) : Math.exp(-(t - 0.005) * 9.5);
+        const bright = Math.exp(-t * 10.0);
+        buf[startS + i] += (Math.sin(w * i) * 0.78 + Math.sin(w * 2 * i) * (0.22 * bright)) * env * peak;
       }
     }
   }

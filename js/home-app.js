@@ -176,7 +176,7 @@ function initHome() {
           <div class="song-card-top">
             <div>
               <h2 class="song-card-title">${song.title}</h2>
-              <p class="song-card-sub">${song.subtitle} · ${song.composer} 曲${song.lyricist ? ` / ${song.lyricist} 词` : ''}</p>
+              <p class="song-card-sub">${song.subtitle} · ${song.composer} 曲${song.lyricist ? ` / ${song.lyricist} 词` : (song.arranger ? ` / ${song.arranger} 改编` : '')}</p>
             </div>
             <span class="tag tag-accent">${song.keyDisplay}</span>
           </div>
