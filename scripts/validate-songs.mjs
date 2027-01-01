@@ -74,6 +74,12 @@ for (const meta of SONG_CATALOG) {
           fail(`Line ${lIdx + 1} Bar ${bar.id}: accompNotes beats=${aSum}, expected=${expectedBeats}`);
         }
       }
+      if (Array.isArray(bar.leftNotes) && bar.leftNotes.length > 0) {
+        const lSum = bar.leftNotes.reduce((s, n) => s + n.d, 0);
+        if (Math.abs(lSum - expectedBeats) > 1e-6) {
+          fail(`Line ${lIdx + 1} Bar ${bar.id}: leftNotes beats=${lSum}, expected=${expectedBeats}`);
+        }
+      }
     });
     (line.crossSlurs || []).forEach((cs) => {
       const k1 = `${cs.fromBar}_${cs.fromKey}`;

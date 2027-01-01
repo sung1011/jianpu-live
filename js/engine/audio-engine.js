@@ -369,13 +369,16 @@ export class ScoreAudioEngine {
         const lp = ctx.createBiquadFilter();
         lp.type = 'lowpass';
         lp.frequency.setValueAtTime(Math.min(4800, f * 6), t);
-        lp.frequency.exponentialRampToValueAtTime(Math.max(600, f * 2.0), t + d + 0.25);
+        lp.frequency.exponentialRampToValueAtTime(Math.max(600, f * 2.0), t + (isStaccato ? 0.12 : d + 0.25));
 
         const env = ctx.createGain();
-        const endT = t + d + 0.22;
+        const endT = isStaccato ? (t + Math.min(0.16, Math.max(0.085, d * 0.48))) : (t + d + 0.22);
         env.gain.setValueAtTime(0.0001, t);
-        env.gain.linearRampToValueAtTime(amp, t + 0.008);
-        env.gain.exponentialRampToValueAtTime(amp * 0.45, t + Math.min(0.35, d * 0.7 + 0.08));
+        env.gain.linearRampToValueAtTime(amp, t + 0.006);
+        env.gain.exponentialRampToValueAtTime(
+          amp * (isStaccato ? 0.22 : 0.45),
+          t + (isStaccato ? 0.045 : Math.min(0.35, d * 0.7 + 0.08))
+        );
         env.gain.exponentialRampToValueAtTime(0.0001, endT);
 
         osc1.connect(g1); osc2.connect(g2); osc3.connect(g3);
@@ -398,7 +401,7 @@ export class ScoreAudioEngine {
   }
 
   triggerAccompChord(keyRootMidi, intervals, startTime, barDurSec) {
-    if (!this._canSchedule()) return;
+    if (!this._canSchedule() || !intervals || !intervals.length) return;
     const ctx = this.ctx;
     const baseMidi = keyRootMidi - 12;
     intervals.forEach((semi, idx) => {
@@ -547,10 +550,11 @@ export async function renderTimelineAudioBuffer(
     });
   }
 
-  // Accompaniment chords & optional Yangqin melody counterpoint
+  // Accompaniment chords & optional Yangqin / Piano Left-Hand events
   if (accompaniment) {
     for (let bIdx = 0; bIdx < timeline.barBeats.length; bIdx++) {
       const b = timeline.barBeats[bIdx];
+      if (!b.chord || !b.chord.length) continue;
       const t = songStartSec + b.beat * secPerBeat;
       engine.triggerAccompChord(b.keyRootMidi, b.chord, t, beatsPerBar * secPerBeat);
     }
@@ -558,7 +562,13 @@ export async function renderTimelineAudioBuffer(
     for (let ai = 0; ai < accompEvents.length; ai++) {
       const ae = accompEvents[ai];
       const t = songStartSec + ae.startBeat * secPerBeat;
-      engine.triggerYangqinNote(ae.midi, t, ae.durBeats * secPerBeat, ae.vel ?? 0.16);
+      if (ae.timbre === 'hand') {
+        engine.triggerMelodyNote(timbre, ae.midi, null, t, ae.durBeats * secPerBeat, ae.vel ?? 0.26, {
+          staccato: !!ae.staccato,
+        });
+      } else {
+        engine.triggerYangqinNote(ae.midi, t, ae.durBeats * secPerBeat, ae.vel ?? 0.16);
+      }
     }
   }
 
@@ -615,9 +625,8 @@ export function synthesizeTimelineWavBlob(timeline, { bpm, timbre, accompaniment
   const buf = new Float32Array(totalSamples);
   const TWO_PI = Math.PI * 2;
 
-  for (let idx = 0; idx < timeline.soundEvents.length; idx++) {
-    const ev = timeline.soundEvents[idx];
-    if (ev.midi === null) continue;
+  const renderSynthEvent = (ev, velOverride = null) => {
+    if (ev.midi === null) return;
     const startSample = Math.floor(ev.startBeat * secPerBeat * sampleRate);
     const rawDurSec = ev.durBeats * secPerBeat;
     const isPizz = !!ev.pizz && (timbre === 'erhu' || timbre === 'jinghu');
@@ -627,15 +636,17 @@ export function synthesizeTimelineWavBlob(timeline, { bpm, timbre, accompaniment
     const isPlucked = isPizz || timbre === 'guzheng' || timbre === 'piano';
     const noteSec = isPizz
       ? Math.min(0.32, Math.max(0.18, rawDurSec * 1.2))
-      : (isPlucked ? Math.max(0.55, Math.min(2.0, durSec + 0.55)) : (durSec + (isStaccato ? 0.05 : 0.14)));
+      : (isStaccato && isPlucked
+        ? Math.min(0.20, Math.max(0.095, rawDurSec * 0.55))
+        : (isPlucked ? Math.max(0.55, Math.min(2.0, durSec + 0.55)) : (durSec + (isStaccato ? 0.05 : 0.14))));
     const nLen = Math.min(totalSamples - startSample, Math.floor(noteSec * sampleRate));
-    if (nLen <= 0) continue;
+    if (nLen <= 0) return;
 
     const fTarget = midiToFreq(ev.midi);
     const fTrill = midiToFreq(ev.midi + 2);
-    const fGrace = ev.graceMidi !== null ? midiToFreq(ev.graceMidi) : null;
+    const fGrace = ev.graceMidi !== null && ev.graceMidi !== undefined ? midiToFreq(ev.graceMidi) : null;
     const graceSec = fGrace ? Math.min(0.095, durSec * 0.28) : 0;
-    const amp = ev.isInterlude ? 0.25 : (isPizz ? 0.36 : 0.34);
+    const amp = velOverride !== null ? velOverride : (ev.isInterlude ? 0.25 : (isPizz ? 0.36 : 0.34));
     const atkSec = isPlucked ? 0.005 : (isStaccato ? 0.010 : Math.min(0.038, durSec * 0.20));
     const relSec = isStaccato ? 0.05 : 0.14;
     let phase = 0;
@@ -657,7 +668,8 @@ export function synthesizeTimelineWavBlob(timeline, { bpm, timbre, accompaniment
       if (isPizz) {
         env = t < atkSec ? (t / atkSec) : Math.exp(-(t - atkSec) * 14.5);
       } else if (isPlucked) {
-        env = t < atkSec ? (t / atkSec) : Math.exp(-(t - atkSec) * (timbre === 'guzheng' ? 3.0 : 2.3));
+        const decayRate = isStaccato ? 16.0 : (timbre === 'guzheng' ? 3.0 : 2.3);
+        env = t < atkSec ? (t / atkSec) : Math.exp(-(t - atkSec) * decayRate);
       } else if (t < atkSec) {
         env = t / atkSec;
       } else if (t < durSec) {
@@ -685,11 +697,16 @@ export function synthesizeTimelineWavBlob(timeline, { bpm, timbre, accompaniment
       }
       buf[startSample + i] += sig * env * amp;
     }
+  };
+
+  for (let idx = 0; idx < timeline.soundEvents.length; idx++) {
+    renderSynthEvent(timeline.soundEvents[idx]);
   }
 
   if (accompaniment) {
     for (let bIdx = 0; bIdx < timeline.barBeats.length; bIdx++) {
       const b = timeline.barBeats[bIdx];
+      if (!b.chord || !b.chord.length) continue;
       const baseMidi = b.keyRootMidi - 12;
       const barDurSec = Math.min(2.4, beatsPerBar * secPerBeat * 1.1);
       for (let ci = 0; ci < b.chord.length; ci++) {
@@ -707,10 +724,14 @@ export function synthesizeTimelineWavBlob(timeline, { bpm, timbre, accompaniment
       }
     }
 
-    // Optional Yangqin accompaniment melody counterpoint (e.g. Saima pizzicato section)
+    // Optional Yangqin counterpoint (Saima) or Piano Left Hand (grand-staff songs)
     const accompEvents = timeline.accompEvents || [];
     for (let ai = 0; ai < accompEvents.length; ai++) {
       const ae = accompEvents[ai];
+      if (ae.timbre === 'hand') {
+        renderSynthEvent(ae, ae.vel ?? 0.25);
+        continue;
+      }
       const startS = Math.floor(ae.startBeat * secPerBeat * sampleRate);
       const durSec = Math.min(0.55, Math.max(0.20, ae.durBeats * secPerBeat + 0.22));
       const nLen = Math.min(totalSamples - startS, Math.floor(durSec * sampleRate));

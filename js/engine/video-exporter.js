@@ -235,20 +235,24 @@ function rasterizeSvgLine(sourceSvg, palette, targetWidth, targetHeight, branchM
   });
 }
 
-function drawPianoKeyboardCanvas(ctx, x, y, w, h, activeMidi, palette, minMidi = 57, maxMidi = 81) {
+function drawPianoKeyboardCanvas(ctx, x, y, w, h, activeMidiOrSet, palette, minMidi = 57, maxMidi = 81) {
   const isBlack = (m) => [1, 3, 6, 8, 10].includes(((m % 12) + 12) % 12);
+  const hitSet = activeMidiOrSet instanceof Set
+    ? activeMidiOrSet
+    : new Set(Array.isArray(activeMidiOrSet) ? activeMidiOrSet : (typeof activeMidiOrSet === 'number' ? [activeMidiOrSet] : []));
   const whiteMidis = [];
   for (let m = minMidi; m <= maxMidi; m++) {
     if (!isBlack(m)) whiteMidis.push(m);
   }
   const kw = w / whiteMidis.length;
+  const labelSize = Math.max(8, Math.min(Math.round(h * 0.14), Math.round(kw * 0.42)));
   const whiteX = new Map();
 
   // White keys
   whiteMidis.forEach((m, i) => {
     const kx = x + i * kw;
     whiteX.set(m, kx);
-    const isHit = activeMidi === m;
+    const isHit = hitSet.has(m);
     roundRectPath(ctx, kx + 0.8, y, kw - 1.6, h, 4);
     ctx.fillStyle = isHit ? palette.primary : palette.bgElevated;
     ctx.fill();
@@ -257,7 +261,7 @@ function drawPianoKeyboardCanvas(ctx, x, y, w, h, activeMidi, palette, minMidi =
     ctx.stroke();
 
     ctx.fillStyle = isHit ? palette.primaryFg : palette.fgFaint;
-    ctx.font = `600 ${Math.max(10, Math.round(h * 0.14))}px ${FONT_MONO}`;
+    ctx.font = `600 ${labelSize}px ${FONT_MONO}`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'alphabetic';
     ctx.fillText(midiToName(m), kx + kw / 2, y + h - Math.max(6, h * 0.1));
@@ -271,7 +275,7 @@ function drawPianoKeyboardCanvas(ctx, x, y, w, h, activeMidi, palette, minMidi =
     const prevX = whiteX.get(m - 1);
     if (prevX === undefined) continue;
     const bx = prevX + kw - bw / 2;
-    const isHit = activeMidi === m;
+    const isHit = hitSet.has(m);
     roundRectPath(ctx, bx, y, bw, bh, 3);
     ctx.fillStyle = isHit ? palette.primary : palette.fg;
     ctx.fill();
@@ -582,10 +586,11 @@ export async function exportSongToMp4({
       const step = timeline.steps[Math.max(0, stepIdx)] || timeline.steps[0];
       const geom = step ? noteGeom.get(step.domKey) : null;
 
-      // Determine active sounding pitch for piano keyboard & HUD
+      // Determine active sounding pitches for piano keyboard & HUD (supports stacked chords + LH grand staff)
       let soundingMidi = null;
       let soundingDeg = null;
       let soundingOct = 0;
+      const activeKbdMidis = new Set();
       if (isActiveSong && step) {
         if (step.p === '-' || step.tieFromPrev) {
           for (let k = stepIdx - 1; k >= 0; k--) {
@@ -593,6 +598,8 @@ export async function exportSongToMp4({
               soundingMidi = timeline.steps[k].midi;
               soundingDeg = timeline.steps[k].p;
               soundingOct = timeline.steps[k].oct;
+              activeKbdMidis.add(soundingMidi);
+              (timeline.steps[k].extraMidis || []).forEach((m) => activeKbdMidis.add(m));
               break;
             }
           }
@@ -600,6 +607,27 @@ export async function exportSongToMp4({
           soundingMidi = step.midi;
           soundingDeg = step.p;
           soundingOct = step.oct;
+          activeKbdMidis.add(soundingMidi);
+          (step.extraMidis || []).forEach((m) => activeKbdMidis.add(m));
+        }
+
+        if (playbackState.accompaniment && timeline.leftSteps && timeline.leftSteps.length) {
+          const lIdx = findStepAtBeat(timeline.leftSteps, Math.min(timeline.totalBeats - 1e-4, clampedBeat));
+          const lStep = lIdx >= 0 ? timeline.leftSteps[lIdx] : null;
+          if (lStep && lStep.p !== '0') {
+            if (lStep.p === '-' || lStep.tieFromPrev) {
+              for (let k = lIdx - 1; k >= 0; k--) {
+                if (timeline.leftSteps[k].midi !== null) {
+                  activeKbdMidis.add(timeline.leftSteps[k].midi);
+                  (timeline.leftSteps[k].extraMidis || []).forEach((m) => activeKbdMidis.add(m));
+                  break;
+                }
+              }
+            } else if (lStep.midi !== null) {
+              activeKbdMidis.add(lStep.midi);
+              (lStep.extraMidis || []).forEach((m) => activeKbdMidis.add(m));
+            }
+          }
         }
       }
 
@@ -786,7 +814,8 @@ export async function exportSongToMp4({
           if (step.isInterlude) {
             label = step.branch === 'v2' ? '（2段长音过门）' : '（1段过门伴奏）';
           } else {
-            const techTag = step.pizz ? '【拨奏】' : (step.staccato ? '【跳弓 / 顿音】' : '');
+            const stacLabel = song.grandStaff ? '【顿音】' : '【跳弓 / 顿音】';
+            const techTag = step.pizz ? '【拨奏】' : (step.staccato ? stacLabel : '');
             label = techTag + (song.lines[step.lineIdx]?.label || `${step.secName} · 第 ${step.barId} 小节`);
           }
           ctx.fillText(label, hCenterX, lyricMidY);
@@ -960,7 +989,7 @@ export async function exportSongToMp4({
         const kpY = layout.keyboardY + Math.round(10 * s);
         const kpW = layout.contentW - Math.round(36 * s);
         const kpH = layout.keyboardH - Math.round(20 * s);
-        drawPianoKeyboardCanvas(ctx, kpX, kpY, kpW, kpH, soundingMidi, palette, kbdMinMidi, kbdMaxMidi);
+        drawPianoKeyboardCanvas(ctx, kpX, kpY, kpW, kpH, activeKbdMidis, palette, kbdMinMidi, kbdMaxMidi);
       }
 
       // 6. Footer Progress Bar + Active Pitch + Watermark

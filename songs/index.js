@@ -207,6 +207,61 @@ export const SONG_CATALOG = [
     ],
     loader: () => import('./saima.js'),
   },
+  {
+    id: 'guizijincun',
+    title: '鬼子进村曲',
+    subtitle: '经典影视配乐 · 钢琴双手简谱',
+    composer: '经典影视配乐',
+    arranger: 'EveryonePiano',
+    lyricist: '',
+    category: '影视经典',
+    tags: ['钢琴双手', '顿音', '影视配乐', '2/4'],
+    difficulty: '进阶',
+    keyDisplay: '1=G',
+    timeSignature: '2/4',
+    measures: 47,
+    durationLabel: '约 0:59',
+    defaultBpm: 96,
+    baseRootMidi: 67,
+    defaultTimbre: 'piano',
+    excerpt: '极具辨识度的诙谐顿音进行曲，由右手低音潜行起势，衔接双手复调对答与柱式鼓点行进…',
+    motifBars: [
+      {
+        notes: [
+          { p: '3', oct: -1, d: 0.5, u: 1, staccato: true },
+          { p: '4', oct: -1, d: 0.5, u: 1, staccato: true },
+          { p: '6', oct: -1, d: 0.5, u: 1, staccato: true },
+          { p: '7', oct: -1, d: 0.5, u: 1, staccato: true },
+        ],
+        slurs: [],
+      },
+      {
+        notes: [
+          { p: '3', oct: 0,  d: 1.0, u: 0 },
+          { p: '7', oct: -1, d: 0.5, u: 1 },
+          { p: '6', oct: -1, d: 0.5, u: 1 },
+        ],
+        slurs: [],
+      },
+      {
+        notes: [
+          { p: '4', oct: -1, d: 1.0, u: 0 },
+          { p: '6', oct: -1, d: 0.5, u: 1, staccato: true },
+          { p: '4', oct: -1, d: 0.5, u: 1, staccato: true },
+        ],
+        slurs: [],
+      },
+      {
+        notes: [
+          { p: '3', oct: -1, d: 0.5, u: 1 },
+          { p: '1', oct: -1, d: 0.5, u: 1 },
+          { p: '3', oct: -1, d: 1.0, u: 0 },
+        ],
+        slurs: [],
+      },
+    ],
+    loader: () => import('./guizijincun.js'),
+  },
 ];
 
 export async function loadSongById(id) {

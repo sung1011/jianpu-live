@@ -166,11 +166,19 @@ async function bootPlayer() {
   let fallbackBlobUrl = null;
   let fallbackSignature = '';
 
+  const accompBtn = document.getElementById('accompToggle');
+  if (accompBtn && song.grandStaff) {
+    accompBtn.textContent = '左手伴奏';
+    accompBtn.title = '开启/关闭左手声部伴奏（方便单手练习右手）';
+  }
+
   let activeStepIdx = -1;
+  let activeLeftStepIdx = -1;
   let activeLineIdx = -1;
   let activeBranch = '';
   let lastLyricEl = null;
   let lastNoteEl = null;
+  let lastLeftNoteEl = null;
 
   // Render SVG Score & Live Keyboard (dynamically matched to song pitch range)
   const { noteGeom, lineUIs } = renderSongScore(song, document.getElementById('scoreContainer'), {
@@ -424,11 +432,16 @@ async function bootPlayer() {
   }
 
   function seekToDomKey(domKey) {
-    let matches = timeline.steps.filter((st) => st.domKey === domKey);
+    const findMatchesIn = (tl) => {
+      const rh = tl.steps.filter((st) => st.domKey === domKey);
+      if (rh.length) return rh;
+      return (tl.leftSteps || []).filter((st) => st.domKey === domKey);
+    };
+    let matches = findMatchesIn(timeline);
     if (!matches.length) {
       // Auto-switch to a mode containing this note (covers v1/v2 split branches and partial practice modes)
       const targetMode = song.modes.find((m) =>
-        compileSongTimeline(song, m.id, state.transpose).steps.some((st) => st.domKey === domKey)
+        findMatchesIn(compileSongTimeline(song, m.id, state.transpose)).length > 0
       );
       if (!targetMode) return;
       stopPlayback();
@@ -438,7 +451,7 @@ async function bootPlayer() {
       invalidateFallbackAudio();
       rebuildTimeline();
       updateLoopUI();
-      matches = timeline.steps.filter((st) => st.domKey === domKey);
+      matches = findMatchesIn(timeline);
       if (!matches.length) return;
     }
 
@@ -499,7 +512,15 @@ async function bootPlayer() {
       const deltaSec = (ae.startBeat - nowBeat) * secPerBeat;
       if (state.accompaniment && deltaSec >= -0.05) {
         try {
-          audio.triggerYangqinNote(ae.midi, audioNow + Math.max(0.002, deltaSec), ae.durBeats * secPerBeat, ae.vel ?? 0.16);
+          const when = audioNow + Math.max(0.002, deltaSec);
+          const durSec = Math.min(ae.durBeats, maxScheduleBeat - ae.startBeat) * secPerBeat;
+          if (ae.timbre === 'hand') {
+            audio.triggerMelodyNote(state.timbre, ae.midi, null, when, durSec, ae.vel ?? 0.26, {
+              staccato: !!ae.staccato,
+            });
+          } else {
+            audio.triggerYangqinNote(ae.midi, when, durSec, ae.vel ?? 0.16);
+          }
         } catch (_) {}
       }
       nextAccompIdx++;
@@ -510,7 +531,7 @@ async function bootPlayer() {
       if (b.beat >= maxScheduleBeat - 0.001) break;
       if (b.beat > horizonBeat) break;
       const deltaSec = (b.beat - nowBeat) * secPerBeat;
-      if (state.accompaniment && deltaSec >= -0.05) {
+      if (state.accompaniment && b.chord && b.chord.length > 0 && deltaSec >= -0.05) {
         try {
           audio.triggerAccompChord(b.keyRootMidi, b.chord, audioNow + Math.max(0.002, deltaSec), timeline.beatsPerBar * secPerBeat);
         } catch (_) {}
@@ -584,17 +605,18 @@ async function bootPlayer() {
       ui.ball.setAttribute('visibility', 'hidden');
     });
     activeStepIdx = -1;
+    activeLeftStepIdx = -1;
     activeLineIdx = -1;
     activeBranch = '';
     lastLyricEl = null;
     lastNoteEl = null;
+    lastLeftNoteEl = null;
     keyboard.highlight(null, document.getElementById('kbdNoteInfo'));
     updateBeatDots(-1);
   }
 
-  function findStepAtBeat(beat) {
-    const steps = timeline.steps;
-    if (!steps.length) return -1;
+  function findStepInList(steps, beat) {
+    if (!steps || !steps.length) return -1;
     let lo = 0;
     let hi = steps.length - 1;
     while (lo <= hi) {
@@ -604,6 +626,10 @@ async function bootPlayer() {
       else return mid;
     }
     return Math.min(steps.length - 1, Math.max(0, lo));
+  }
+
+  function findStepAtBeat(beat) {
+    return findStepInList(timeline.steps, beat);
   }
 
   function updateBeatDots(beatInBar) {
@@ -624,9 +650,10 @@ async function bootPlayer() {
         return;
       }
       const lineLabel = song.lines[step.lineIdx]?.label || `第 ${step.lineIdx + 1} 行`;
+      const stacLabel = song.grandStaff ? '顿音' : '跳弓 / 顿音';
       const techBadge = step.pizz
         ? '<span class="tag tag-accent" style="margin-right:8px;">拨奏</span>'
-        : (step.staccato ? '<span class="tag tag-gold" style="margin-right:8px;">跳弓 / 顿音</span>' : '');
+        : (step.staccato ? `<span class="tag tag-gold" style="margin-right:8px;">${stacLabel}</span>` : '');
       strip.innerHTML = `${techBadge}<span style="color: var(--fg); font-weight: 600;">${lineLabel}</span>`;
       return;
     }
@@ -696,71 +723,116 @@ async function bootPlayer() {
       });
     }
 
-    if (idx !== activeStepIdx) {
-      if (lastNoteEl) {
-        lastNoteEl.classList.remove('note-is-active');
-        const dash = lastNoteEl.querySelector('[data-is-dash="1"]');
-        if (dash) dash.setAttribute('stroke', 'var(--fg)');
-      }
-      if (geom) {
-        geom.el.classList.add('note-is-active');
-        const dash = geom.el.querySelector('[data-is-dash="1"]');
-        if (dash) dash.setAttribute('stroke', 'var(--primary)');
-        lastNoteEl = geom.el;
+    const leftSteps = timeline.leftSteps || [];
+    const lIdx = leftSteps.length ? findStepInList(leftSteps, beat) : -1;
+    const lStep = lIdx >= 0 ? leftSteps[lIdx] : null;
+    const leftChanged = lIdx !== activeLeftStepIdx;
 
-        let targetLyricEl = geom.lyricEl;
-        if (!targetLyricEl) {
-          for (let k = idx - 1; k >= 0; k--) {
-            const prevStep = timeline.steps[k];
-            if (prevStep.secIdx !== step.secIdx) break;
-            if (prevStep.ly) {
-              const pg = noteGeom.get(prevStep.domKey);
-              if (pg && pg.lyricEl) targetLyricEl = pg.lyricEl;
-              break;
+    if (leftChanged) {
+      if (lastLeftNoteEl) {
+        lastLeftNoteEl.classList.remove('note-is-active');
+        const dash = lastLeftNoteEl.querySelector('[data-is-dash="1"]');
+        if (dash) dash.setAttribute('stroke', 'var(--fg)');
+        lastLeftNoteEl = null;
+      }
+      if (lStep && state.accompaniment) {
+        const lGeom = noteGeom.get(lStep.domKey);
+        if (lGeom) {
+          lGeom.el.classList.add('note-is-active');
+          const dash = lGeom.el.querySelector('[data-is-dash="1"]');
+          if (dash) dash.setAttribute('stroke', 'var(--primary)');
+          lastLeftNoteEl = lGeom.el;
+        }
+      }
+      activeLeftStepIdx = lIdx;
+    }
+
+    if (idx !== activeStepIdx || leftChanged) {
+      if (idx !== activeStepIdx) {
+        if (lastNoteEl) {
+          lastNoteEl.classList.remove('note-is-active');
+          const dash = lastNoteEl.querySelector('[data-is-dash="1"]');
+          if (dash) dash.setAttribute('stroke', 'var(--fg)');
+        }
+        if (geom) {
+          geom.el.classList.add('note-is-active');
+          const dash = geom.el.querySelector('[data-is-dash="1"]');
+          if (dash) dash.setAttribute('stroke', 'var(--primary)');
+          lastNoteEl = geom.el;
+
+          let targetLyricEl = geom.lyricEl;
+          if (!targetLyricEl) {
+            for (let k = idx - 1; k >= 0; k--) {
+              const prevStep = timeline.steps[k];
+              if (prevStep.secIdx !== step.secIdx) break;
+              if (prevStep.ly) {
+                const pg = noteGeom.get(prevStep.domKey);
+                if (pg && pg.lyricEl) targetLyricEl = pg.lyricEl;
+                break;
+              }
             }
           }
+          if (lastLyricEl && lastLyricEl !== targetLyricEl) {
+            lastLyricEl.classList.remove('lyric-is-active');
+          }
+          if (targetLyricEl && !step.isInterlude) {
+            targetLyricEl.classList.add('lyric-is-active');
+            lastLyricEl = targetLyricEl;
+          } else {
+            if (lastLyricEl) lastLyricEl.classList.remove('lyric-is-active');
+            lastLyricEl = null;
+          }
         }
-        if (lastLyricEl && lastLyricEl !== targetLyricEl) {
-          lastLyricEl.classList.remove('lyric-is-active');
-        }
-        if (targetLyricEl && !step.isInterlude) {
-          targetLyricEl.classList.add('lyric-is-active');
-          lastLyricEl = targetLyricEl;
-        } else {
-          if (lastLyricEl) lastLyricEl.classList.remove('lyric-is-active');
-          lastLyricEl = null;
-        }
-      }
 
-      document.getElementById('keyBadge').textContent = step.keyLabel;
-      document.getElementById('sectionBadge').textContent = `${step.secName}（${step.keyLabel}）`;
-      document.getElementById('measureBadge').textContent = `第 ${step.barId} / ${timeline.totalBars} 小节`;
+        document.getElementById('keyBadge').textContent = step.keyLabel;
+        document.getElementById('sectionBadge').textContent = `${step.secName}（${step.keyLabel}）`;
+        document.getElementById('measureBadge').textContent = `第 ${step.barId} / ${timeline.totalBars} 小节`;
+        updateLiveLyricStrip(step, idx);
+        activeStepIdx = idx;
+      }
 
       let soundingMidi = step.midi;
       let soundingDeg = step.p;
       let soundingOct = step.oct;
+      const activeMidis = [];
       if (step.p === '-' || step.tieFromPrev) {
         for (let k = idx - 1; k >= 0; k--) {
           if (timeline.steps[k].midi !== null) {
             soundingMidi = timeline.steps[k].midi;
             soundingDeg = timeline.steps[k].p;
             soundingOct = timeline.steps[k].oct;
+            activeMidis.push(soundingMidi, ...(timeline.steps[k].extraMidis || []));
             break;
           }
         }
+      } else if (soundingMidi !== null && step.p !== '0') {
+        activeMidis.push(soundingMidi, ...(step.extraMidis || []));
       }
+
+      if (lStep && state.accompaniment && lStep.p !== '0') {
+        if (lStep.p === '-' || lStep.tieFromPrev) {
+          for (let k = lIdx - 1; k >= 0; k--) {
+            if (leftSteps[k].midi !== null) {
+              activeMidis.push(leftSteps[k].midi, ...(leftSteps[k].extraMidis || []));
+              break;
+            }
+          }
+        } else if (lStep.midi !== null) {
+          activeMidis.push(lStep.midi, ...(lStep.extraMidis || []));
+        }
+      }
+
       const pitchEl = document.getElementById('pitchReadout');
       if (soundingMidi !== null && step.p !== '0') {
         const octMark = soundingOct <= -2 ? '̤' : (soundingOct === -1 ? '̣' : (soundingOct === 1 ? '̇' : (soundingOct >= 2 ? '̈' : '')));
         pitchEl.textContent = `${soundingDeg}${octMark} ${SOLFEGE_NAME[soundingDeg] || ''}`;
-        keyboard.highlight(soundingMidi, document.getElementById('kbdNoteInfo'));
+      } else if (activeMidis.length > 0 && lStep) {
+        const lOctMark = lStep.oct <= -2 ? '̤' : (lStep.oct === -1 ? '̣' : (lStep.oct === 1 ? '̇' : (lStep.oct >= 2 ? '̈' : '')));
+        pitchEl.textContent = `左 ${lStep.p}${lOctMark}`;
       } else {
         pitchEl.textContent = '休止 0';
-        keyboard.highlight(null, document.getElementById('kbdNoteInfo'));
       }
-
-      updateLiveLyricStrip(step, idx);
-      activeStepIdx = idx;
+      keyboard.highlight(activeMidis.length ? activeMidis : null, document.getElementById('kbdNoteInfo'));
     }
 
     if (state.isPlaying) {
@@ -1061,6 +1133,8 @@ async function bootPlayer() {
     }
   });
   bindToggle('accompToggle', 'accompaniment', () => {
+    activeLeftStepIdx = -1;
+    renderVisualAtBeat(getNowBeat(), false);
     if (usingFallbackAudio) {
       const curB = getNowBeat();
       invalidateFallbackAudio();

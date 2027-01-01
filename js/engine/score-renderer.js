@@ -33,22 +33,30 @@ function computeBarWeight(bar) {
     const w2 = bar.tailNotes.reduce((s, n) => s + noteWeight(n), 0);
     return w1 + w2 + 0.45;
   }
-  return bar.notes.reduce((s, n) => s + noteWeight(n), 0) + 0.35;
+  const rhW = bar.notes.reduce((s, n) => s + noteWeight(n), 0) + 0.35;
+  if (Array.isArray(bar.leftNotes)) {
+    const lhW = bar.leftNotes.reduce((s, n) => s + noteWeight(n), 0) + 0.35;
+    const has16th = bar.notes.some((n) => (n.u || 0) >= 2) || bar.leftNotes.some((n) => (n.u || 0) >= 2);
+    return Math.max(rhW, lhW, 3.6) + (has16th ? 0.95 : 0);
+  }
+  return rhW;
 }
 
 export function renderSongScore(song, containerEl, { onNoteClick, onToggleLoop }) {
   containerEl.innerHTML = '';
   const noteGeom = new Map();
   const lineUIs = [];
+  const beatsPerBar = song.timeSignature?.beats || 2;
 
   song.lines.forEach((line, lineIdx) => {
     const isSplitLine = !!line.hasSplit;
-    const hasLyrics = line.bars.some((bar) => {
+    const isGrandStaff = line.bars.some((b) => Array.isArray(b.leftNotes));
+    const hasLyrics = !isGrandStaff && line.bars.some((bar) => {
       const seq = bar.notes || bar.tailNotes || [];
       return seq.some((n) => !!n.ly);
     });
     const VB_W = 920;
-    const VB_H = isSplitLine ? 182 : (hasLyrics ? 138 : 120);
+    const VB_H = isGrandStaff ? 204 : (isSplitLine ? 182 : (hasLyrics ? 138 : 120));
 
     const card = document.createElement('div');
     card.className = 'line-card';
@@ -91,18 +99,33 @@ export function renderSongScore(song, containerEl, { onNoteClick, onToggleLoop }
     const branchV1Els = [];
     const branchV2Els = [];
 
-    const PAD_L = 16;
+    const PAD_L = isGrandStaff ? 28 : 16;
     const PAD_R = 16;
     const usableW = VB_W - PAD_L - PAD_R;
     const barWeights = line.bars.map(computeBarWeight);
     const totalWeight = barWeights.reduce((a, b) => a + b, 0);
 
-    const yMain = isSplitLine ? 84 : (hasLyrics ? 72 : 76);
+    const yMain = isGrandStaff ? 62 : (isSplitLine ? 84 : (hasLyrics ? 72 : 76));
+    const yLower = 158;
     const yV1 = 58;
     const yV2 = 120;
     const yLyric = isSplitLine ? 162 : 120;
-    const yBarTop = isSplitLine ? 36 : (hasLyrics ? 42 : 44);
-    const yBarBot = isSplitLine ? 132 : (hasLyrics ? 92 : 94);
+    const yBarTop = isGrandStaff ? 32 : (isSplitLine ? 36 : (hasLyrics ? 42 : 44));
+    const yBarBot = isGrandStaff ? 174 : (isSplitLine ? 132 : (hasLyrics ? 92 : 94));
+
+    // Piano Grand-Staff Curly Brace { on left edge
+    if (isGrandStaff) {
+      const bx = PAD_L - 10;
+      const yMid = (yBarTop + yBarBot) / 2;
+      layerMusic.appendChild(svgEl('path', {
+        d: `M ${bx + 4} ${yBarTop} C ${bx - 5} ${yBarTop + 14}, ${bx + 2} ${yMid - 12}, ${bx - 7} ${yMid} C ${bx + 2} ${yMid + 12}, ${bx - 5} ${yBarBot - 14}, ${bx + 4} ${yBarBot}`,
+        fill: 'none', stroke: 'var(--fg)', 'stroke-width': 1.8, 'stroke-linecap': 'round', opacity: 0.85,
+      }));
+      layerMusic.appendChild(svgEl('line', {
+        x1: PAD_L, y1: yBarTop, x2: PAD_L, y2: yBarBot,
+        stroke: 'var(--fg)', 'stroke-width': 1.4, opacity: 0.85,
+      }));
+    }
 
     // Optional top section bracket (e.g., 1段A · 2段B♭)
     if (line.bracket) {
@@ -148,31 +171,100 @@ export function renderSongScore(song, containerEl, { onNoteClick, onToggleLoop }
 
       if (bIdx === 0) {
         layerMusic.appendChild(svgEl('text', {
-          x: barX0 + (bar.leftBar === 'double' ? 10 : 2),
-          y: isSplitLine ? 28 : (yBarTop - 8),
+          x: barX0 + (bar.leftBar === 'double' ? 10 : (isGrandStaff ? 4 : 2)),
+          y: isGrandStaff ? 16 : (isSplitLine ? 28 : (yBarTop - 8)),
           'font-size': 12,
           fill: 'var(--fg-faint)',
-        }, `${bar.id}`));
+        }, isGrandStaff ? `(${bar.id})` : `${bar.id}`));
       }
 
-      const renderSequence = (seq, xStart, xEnd, yBase, branchTag, parentGroup, keyPrefix, showLyrics) => {
+      const drawGlyphAt = (noteG, spec, cx, yPos, fontSize, underlineLevels, drawDotsUnderBeam) => {
+        // Accidental (♯ / ♭)
+        if (spec.acc) {
+          const sym = (spec.acc === '#' || spec.acc === '♯') ? '♯' : '♭';
+          noteG.appendChild(svgEl('text', {
+            class: 'jianpu-num note-main-text',
+            x: cx - (fontSize <= 20 ? 9 : 10), y: yPos - (fontSize <= 20 ? 10 : 12),
+            'font-size': fontSize <= 20 ? 11 : 12, 'text-anchor': 'middle', fill: 'var(--fg)',
+          }, sym));
+        }
+
+        // Main numeral or sustain dash
+        if (spec.p === '-') {
+          const dashLine = svgEl('line', {
+            class: 'note-main-text',
+            x1: cx - 7, y1: yPos - 8, x2: cx + 7, y2: yPos - 8,
+            stroke: 'var(--fg)', 'stroke-width': 2.3, 'stroke-linecap': 'round',
+          });
+          dashLine.dataset.isDash = '1';
+          noteG.appendChild(dashLine);
+        } else {
+          noteG.appendChild(svgEl('text', {
+            class: 'jianpu-num note-main-text',
+            x: cx, y: yPos, 'font-size': fontSize,
+            'text-anchor': 'middle', fill: 'var(--fg)',
+          }, spec.p));
+        }
+
+        // Octave dots (supports -3, -2, -1, +1, +2)
+        const oct = spec.oct || 0;
+        const dotR = fontSize <= 20 ? 1.85 : 2.2;
+        const dotStep = fontSize <= 20 ? 4.4 : 5.2;
+        if (oct < 0 && spec.p !== '-' && spec.p !== '0') {
+          const baseDotY = drawDotsUnderBeam
+            ? (yPos + 5.5 + (underlineLevels > 0 ? underlineLevels * 4.2 + 2.5 : 1.5))
+            : (yPos + 4.8);
+          for (let k = 0; k < Math.abs(oct); k++) {
+            noteG.appendChild(svgEl('circle', {
+              class: 'note-oct-dot',
+              cx, cy: baseDotY + k * dotStep, r: dotR, fill: 'var(--fg)',
+            }));
+          }
+        } else if (oct > 0 && spec.p !== '-' && spec.p !== '0') {
+          const topBase = yPos - (fontSize <= 20 ? 19.5 : 23);
+          for (let k = 0; k < oct; k++) {
+            noteG.appendChild(svgEl('circle', {
+              class: 'note-oct-dot',
+              cx, cy: topBase - k * dotStep, r: dotR, fill: 'var(--fg)',
+            }));
+          }
+        }
+      };
+
+      const renderSequence = (seq, xStart, xEnd, yBase, branchTag, parentGroup, keyPrefix, showLyrics, { beatAligned = false, staffRole = 'single' } = {}) => {
         const totalW = seq.reduce((s, n) => s + noteWeight(n), 0);
         const spanW = xEnd - xStart;
         let nx = xStart;
         const coords = [];
         let beatAccum = 0;
+        const fontSize = staffRole !== 'single' ? 20 : (branchTag === 'shared' ? 24 : 21);
 
         seq.forEach((n, idx) => {
-          const nw = (noteWeight(n) / totalW) * spanW;
-          const nX0 = nx;
-          const nX1 = nx + nw;
-          const cx = nX0 + nw * (n.gr ? 0.57 : 0.48);
+          let nX0;
+          let nX1;
+          let cx;
+          if (beatAligned) {
+            nX0 = xStart + (beatAccum / beatsPerBar) * spanW;
+            nX1 = xStart + ((beatAccum + n.d) / beatsPerBar) * spanW;
+            const slotW = nX1 - nX0;
+            cx = nX0 + Math.min(18, slotW * 0.48);
+          } else {
+            const nw = (noteWeight(n) / totalW) * spanW;
+            nX0 = nx;
+            nX1 = nx + nw;
+            cx = nX0 + nw * (n.gr ? 0.57 : 0.48);
+          }
+          const nw = nX1 - nX0;
           const domKey = `b${bar.id}_${keyPrefix}_${idx}`;
+          const lowerSpecs = n.lower ? (Array.isArray(n.lower) ? n.lower : [n.lower]) : [];
+          const hasStack = lowerSpecs.length > 0;
+          const upperOctNeg = Math.max(0, -(n.oct || 0));
+          const stackGap = upperOctNeg >= 2 ? 30 : 27;
 
           const noteG = svgEl('g', { class: 'note-group', 'data-dom-key': domKey });
 
-          const padTop = n.gr ? 34 : 25;
-          const padBot = 24;
+          const padTop = hasStack ? (stackGap + 24) : (n.gr ? 34 : 25);
+          const padBot = Math.max(22, 16 + Math.abs(Math.min(0, (hasStack ? (lowerSpecs[0].oct || 0) : (n.oct || 0)))) * 5);
           noteG.appendChild(svgEl('rect', {
             class: 'note-hover-bg',
             x: nX0 + 1,
@@ -207,67 +299,36 @@ export function renderSongScore(song, containerEl, { onNoteClick, onToggleLoop }
             }));
           }
 
-          // Accidental (♯ / ♭)
-          if (n.acc) {
-            const sym = (n.acc === '#' || n.acc === '♯') ? '♯' : '♭';
-            noteG.appendChild(svgEl('text', {
-              class: 'jianpu-num note-main-text',
-              x: cx - 10, y: yBase - 12, 'font-size': 12, 'text-anchor': 'middle', fill: 'var(--fg)',
-            }, sym));
-          }
-
-          // Main numeral or sustain dash
-          if (n.p === '-') {
-            const dashLine = svgEl('line', {
-              class: 'note-main-text',
-              x1: cx - 7, y1: yBase - 8, x2: cx + 7, y2: yBase - 8,
-              stroke: 'var(--fg)', 'stroke-width': 2.3, 'stroke-linecap': 'round',
-            });
-            dashLine.dataset.isDash = '1';
-            noteG.appendChild(dashLine);
+          let topGlyphY = yBase;
+          if (hasStack) {
+            // Render bottom stacked note on baseline yBase (with beam & low dots underneath)
+            const bottomSpec = lowerSpecs[lowerSpecs.length - 1];
+            drawGlyphAt(noteG, bottomSpec, cx, yBase, fontSize, n.u || 0, true);
+            // Render upper note(s) stacked upward
+            const upperY = yBase - stackGap;
+            drawGlyphAt(noteG, n, cx, upperY, fontSize, 0, false);
+            topGlyphY = upperY;
           } else {
-            noteG.appendChild(svgEl('text', {
-              class: 'jianpu-num note-main-text',
-              x: cx, y: yBase, 'font-size': branchTag === 'shared' ? 24 : 21,
-              'text-anchor': 'middle', fill: 'var(--fg)',
-            }, n.p));
+            drawGlyphAt(noteG, n, cx, yBase, fontSize, n.u || 0, true);
           }
 
           // Augmentation dot (·)
           if (n.dot) {
             noteG.appendChild(svgEl('circle', {
               class: 'note-dot-aug',
-              cx: cx + (branchTag === 'shared' ? 11.5 : 10),
+              cx: cx + (fontSize <= 20 ? 9.5 : (branchTag === 'shared' ? 11.5 : 10)),
               cy: yBase - 7.5,
-              r: 2.2,
+              r: 2.1,
               fill: 'var(--fg)',
             }));
           }
 
-          // Octave dots (supports -2, -1, +1, +2)
+          // Articulation & technique marks (staccato ▾, trill tr, text mark)
           const oct = n.oct || 0;
-          if (oct < 0 && n.p !== '-' && n.p !== '0') {
-            const baseDotY = yBase + 6 + (n.u > 0 ? n.u * 4.5 + 3 : 2);
-            for (let k = 0; k < Math.abs(oct); k++) {
-              noteG.appendChild(svgEl('circle', {
-                class: 'note-oct-dot',
-                cx, cy: baseDotY + k * 5.2, r: 2.2, fill: 'var(--fg)',
-              }));
-            }
-          } else if (oct > 0 && n.p !== '-' && n.p !== '0') {
-            for (let k = 0; k < oct; k++) {
-              noteG.appendChild(svgEl('circle', {
-                class: 'note-oct-dot',
-                cx, cy: yBase - 23 - k * 5.2, r: 2.2, fill: 'var(--fg)',
-              }));
-            }
-          }
-
-          // Articulation & technique marks (staccato ▾, trill tr, text mark 拨奏/拉奏/渐强/柔美)
-          const topClearY = yBase - 24 - (oct > 0 ? oct * 5.5 + 3 : 0);
+          const topClearY = topGlyphY - (fontSize <= 20 ? 20 : 24) - (oct > 0 ? oct * 5.2 + 3 : 0);
           if (n.staccato && n.p !== '-' && n.p !== '0') {
             noteG.appendChild(svgEl('polygon', {
-              points: `${cx - 2.4},${topClearY - 5} ${cx + 2.4},${topClearY - 5} ${cx},${topClearY - 0.5}`,
+              points: `${cx - 2.6},${topClearY - 5.2} ${cx + 2.6},${topClearY - 5.2} ${cx},${topClearY - 0.4}`,
               fill: 'var(--fg)', opacity: 0.85,
             }));
           }
@@ -304,7 +365,9 @@ export function renderSongScore(song, containerEl, { onNoteClick, onToggleLoop }
 
           parentGroup.appendChild(noteG);
 
-          const isSplitBranch = branchTag !== 'shared';
+          const isSplitBranch = branchTag !== 'shared' && staffRole === 'single';
+          const grandBandTop = hasStack && staffRole === 'rh' ? Math.min(yBarTop - 6, topGlyphY - 22) : (yBarTop - 6);
+          const grandBallBase = hasStack && staffRole === 'rh' ? Math.max(14, topGlyphY - 22) : (yMain - 34);
           noteGeom.set(domKey, {
             lineIdx,
             barId: bar.id,
@@ -314,11 +377,11 @@ export function renderSongScore(song, containerEl, { onNoteClick, onToggleLoop }
             xStart: nX0,
             xEnd: nX1,
             y: yBase,
-            yTop: yBase - 26,
-            yBandTop: isSplitBranch ? (yBase - 24) : (yBarTop - 8),
-            yBandBot: isSplitBranch ? (yBase + 24) : (yBarBot + 12),
-            yBallBase: isSplitBranch ? (yBase - 21) : (yBase - 33),
-            ballArcMax: isSplitBranch ? 12 : 22,
+            yTop: topGlyphY - 24,
+            yBandTop: isGrandStaff ? grandBandTop : (isSplitBranch ? (yBase - 24) : (yBarTop - 8)),
+            yBandBot: isGrandStaff ? (yBarBot + 14) : (isSplitBranch ? (yBase + 24) : (yBarBot + 12)),
+            yBallBase: isGrandStaff ? grandBallBase : (isSplitBranch ? (yBase - 21) : (yBase - 33)),
+            ballArcMax: isGrandStaff ? (hasStack && staffRole === 'rh' ? 8 : 16) : (isSplitBranch ? 12 : 22),
             el: noteG,
             lyricEl,
           });
@@ -330,9 +393,9 @@ export function renderSongScore(song, containerEl, { onNoteClick, onToggleLoop }
         });
 
         // Beat-grouped beam underlines (levels 1, 2, 3)
-        const halfW = branchTag === 'shared' ? 7.5 : 5.6;
+        const halfW = fontSize <= 20 ? 6.2 : (branchTag === 'shared' ? 7.5 : 5.6);
         for (let level = 1; level <= 3; level++) {
-          const yLine = yBase + 3.5 + (level - 1) * 4.2;
+          const yLine = yBase + 3.5 + (level - 1) * 4.0;
           let runStart = null;
           let runEnd = null;
           let prevBeat = null;
@@ -341,7 +404,7 @@ export function renderSongScore(song, containerEl, { onNoteClick, onToggleLoop }
             if (runStart !== null) {
               parentGroup.appendChild(svgEl('line', {
                 x1: runStart, y1: yLine, x2: runEnd, y2: yLine,
-                stroke: 'var(--fg)', 'stroke-width': 1.6, 'stroke-linecap': 'butt',
+                stroke: 'var(--fg)', 'stroke-width': 1.55, 'stroke-linecap': 'butt',
               }));
             }
             runStart = null;
@@ -382,8 +445,8 @@ export function renderSongScore(song, containerEl, { onNoteClick, onToggleLoop }
         }));
       };
 
-      const innerL = barX0 + (bar.leftBar === 'double' ? 11 : 5);
-      const innerR = barX1 - (bar.rightBar === 'fine' ? 11 : 5);
+      const innerL = barX0 + (bar.leftBar === 'double' ? 11 : (isGrandStaff ? 8 : 5));
+      const innerR = barX1 - (bar.rightBar === 'fine' ? 11 : (isGrandStaff ? 6 : 5));
 
       if (bar.split) {
         const px = innerL + 6;
@@ -425,6 +488,21 @@ export function renderSongScore(song, containerEl, { onNoteClick, onToggleLoop }
         (bar.tailSlurs || []).forEach(([i0, i1]) => {
           drawSlur(tailCoords[i0].cx, tailCoords[i1].cx, yMain - 24);
         });
+      } else if (isGrandStaff) {
+        const coords = renderSequence(bar.notes, innerL, innerR, yMain, 'shared', layerMusic, 'n', false, {
+          beatAligned: true, staffRole: 'rh',
+        });
+        (bar.slurs || []).forEach(([i0, i1]) => {
+          const spanSlice = coords.slice(i0, i1 + 1);
+          const maxOct = Math.max(0, ...spanSlice.map((c) => c.n.oct || 0));
+          const hasStac = spanSlice.some((c) => !!c.n.staccato);
+          drawSlur(coords[i0].cx, coords[i1].cx, yMain - (22 + maxOct * 5 + (hasStac ? 6 : 0)));
+        });
+        if (Array.isArray(bar.leftNotes)) {
+          renderSequence(bar.leftNotes, innerL, innerR, yLower, 'shared', layerMusic, 'lh', false, {
+            beatAligned: true, staffRole: 'lh',
+          });
+        }
       } else {
         const coords = renderSequence(bar.notes, innerL, innerR, yMain, 'shared', layerMusic, 'n', true);
         (bar.slurs || []).forEach(([i0, i1]) => {
@@ -548,6 +626,12 @@ export function renderMiniMotifSvg(motifBars) {
       if (n.dot) {
         svg.appendChild(svgEl('circle', { cx: cx + 7.5, cy: yBase - 5, r: 1.5, fill: 'var(--fg)' }));
       }
+      if (n.staccato && n.p !== '-' && n.p !== '0') {
+        svg.appendChild(svgEl('polygon', {
+          points: `${cx - 2},${yBase - 19} ${cx + 2},${yBase - 19} ${cx},${yBase - 15.5}`,
+          fill: 'var(--primary)', opacity: 0.85,
+        }));
+      }
       if (n.u >= 1) {
         svg.appendChild(svgEl('line', { x1: cx - 5.5, y1: yBase + 3, x2: cx + (n.dot ? 9 : 5.5), y2: yBase + 3, stroke: 'var(--fg)', 'stroke-width': 1.2 }));
       }
@@ -585,16 +669,17 @@ export function renderMiniMotifSvg(motifBars) {
   return svg;
 }
 
-// Interactive 2-Octave Live Piano Keyboard
+// Interactive Multi-Octave Live Piano Keyboard (supports single note or multi-note chords/both hands)
 export function renderPianoKeyboard(svgElTarget, { minMidi = 57, maxMidi = 81, onKeyClick }) {
   svgElTarget.innerHTML = '';
   const keyMap = new Map();
-  const isBlack = (m) => [1, 3, 6, 8, 10].includes(m % 12);
+  const isBlack = (m) => [1, 3, 6, 8, 10].includes(((m % 12) + 12) % 12);
   const whiteMidis = [];
   for (let m = minMidi; m <= maxMidi; m++) {
     if (!isBlack(m)) whiteMidis.push(m);
   }
   const kw = 760 / whiteMidis.length;
+  const labelFontSize = kw < 28 ? 9 : 12;
   const whiteX = new Map();
 
   whiteMidis.forEach((m, i) => {
@@ -608,7 +693,7 @@ export function renderPianoKeyboard(svgElTarget, { minMidi = 57, maxMidi = 81, o
     rect.addEventListener('click', () => onKeyClick && onKeyClick(m));
     svgElTarget.appendChild(rect);
     svgElTarget.appendChild(svgEl('text', {
-      x: x + kw / 2, y: 90, 'font-size': 12, 'text-anchor': 'middle',
+      x: x + kw / 2, y: 90, 'font-size': labelFontSize, 'text-anchor': 'middle',
       fill: 'var(--fg-faint)', 'pointer-events': 'none',
     }, midiToName(m)));
     keyMap.set(m, rect);
@@ -632,18 +717,29 @@ export function renderPianoKeyboard(svgElTarget, { minMidi = 57, maxMidi = 81, o
     }
   }
 
-  let activeMidi = null;
+  let activeMidis = [];
   return {
-    highlight(midi, infoEl) {
-      if (activeMidi !== null && keyMap.has(activeMidi)) {
-        keyMap.get(activeMidi).classList.remove('kbd-key-active');
+    highlight(midiOrList, infoEl) {
+      for (const prev of activeMidis) {
+        if (keyMap.has(prev)) keyMap.get(prev).classList.remove('kbd-key-active');
       }
-      activeMidi = midi;
-      if (midi !== null && keyMap.has(midi)) {
-        keyMap.get(midi).classList.add('kbd-key-active');
+      const nextList = Array.isArray(midiOrList)
+        ? [...new Set(midiOrList.filter((m) => typeof m === 'number'))]
+        : (typeof midiOrList === 'number' ? [midiOrList] : []);
+      activeMidis = nextList;
+      for (const m of activeMidis) {
+        if (keyMap.has(m)) keyMap.get(m).classList.add('kbd-key-active');
       }
       if (infoEl) {
-        infoEl.textContent = midi !== null ? `${midiToName(midi)} (${Math.round(midiToFreq(midi))} Hz)` : '--';
+        if (activeMidis.length === 0) {
+          infoEl.textContent = '--';
+        } else if (activeMidis.length === 1) {
+          const m = activeMidis[0];
+          infoEl.textContent = `${midiToName(m)} (${Math.round(midiToFreq(m))} Hz)`;
+        } else {
+          const sorted = [...activeMidis].sort((a, b) => a - b);
+          infoEl.textContent = sorted.map((m) => midiToName(m)).join(' + ');
+        }
       }
     },
   };

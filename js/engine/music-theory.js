@@ -86,6 +86,11 @@ export function indexSongBars(song) {
   return { barMap, totalBars };
 }
 
+function getLowerSpecs(n) {
+  if (!n || !n.lower) return [];
+  return Array.isArray(n.lower) ? n.lower : [n.lower];
+}
+
 export function computeSongMidiRange(song, transposeSemitones = 0) {
   const baseRoot = song.baseRootMidi ?? 60;
   let minM = Infinity;
@@ -93,16 +98,21 @@ export function computeSongMidiRange(song, transposeSemitones = 0) {
   const keyOffsets = [...new Set((song.modes || []).flatMap((m) => m.sections.map((s) => s.keyOffset || 0)))];
   if (!keyOffsets.length) keyOffsets.push(0);
 
+  const visitSingle = (spec) => {
+    if (!spec || spec.p === '0' || spec.p === '-') return;
+    for (const ko of keyOffsets) {
+      const m = degreeToMidi(spec.p, spec.oct || 0, baseRoot + ko + transposeSemitones, spec.acc || '');
+      if (m !== null) {
+        if (m < minM) minM = m;
+        if (m > maxM) maxM = m;
+      }
+    }
+  };
+
   const visitNotes = (notes) => {
     for (const n of notes || []) {
-      if (n.p === '0' || n.p === '-') continue;
-      for (const ko of keyOffsets) {
-        const m = degreeToMidi(n.p, n.oct || 0, baseRoot + ko + transposeSemitones, n.acc || '');
-        if (m !== null) {
-          if (m < minM) minM = m;
-          if (m > maxM) maxM = m;
-        }
-      }
+      visitSingle(n);
+      for (const low of getLowerSpecs(n)) visitSingle(low);
     }
   };
 
@@ -117,6 +127,9 @@ export function computeSongMidiRange(song, transposeSemitones = 0) {
         visitNotes(bar.tailNotes);
       } else {
         visitNotes(bar.notes);
+      }
+      if (Array.isArray(bar.leftNotes)) {
+        visitNotes(bar.leftNotes);
       }
     }
   }
@@ -139,12 +152,14 @@ export function compileSongTimeline(song, modeId, transposeSemitones = 0) {
   const beatsPerBar = song.timeSignature?.beats || 2;
 
   const steps = [];
+  const leftSteps = [];
   const soundEvents = [];
   const accompEvents = [];
   const sections = [];
   const barBeats = [];
   let cursorBeat = 0;
-  let lastSoundEvent = null;
+  let lastSoundEvents = [];
+  let lastLeftEvents = [];
 
   mode.sections.forEach((sec, secIdx) => {
     const secStart = cursorBeat;
@@ -169,7 +184,7 @@ export function compileSongTimeline(song, modeId, transposeSemitones = 0) {
         branch,
         keyRootMidi,
         keyLabel,
-        chord: bar.chord || [0, 4, 7],
+        chord: Array.isArray(bar.chord) ? bar.chord : (Array.isArray(bar.leftNotes) ? [] : [0, 4, 7]),
       });
 
       // Optional accompaniment melodic counterpoint (e.g. Yangqin melody during Erhu pizzicato)
@@ -184,6 +199,8 @@ export function compileSongTimeline(song, modeId, transposeSemitones = 0) {
                 durBeats: an.d,
                 midi: aMidi,
                 vel: an.vel ?? 0.16,
+                timbre: an.timbre || 'yangqin',
+                staccato: !!an.staccato,
               });
             }
           }
@@ -191,10 +208,79 @@ export function compileSongTimeline(song, modeId, transposeSemitones = 0) {
         });
       }
 
+      // Optional Grand-Staff Left Hand (piano lower staff synchronized beat-for-beat)
+      if (Array.isArray(bar.leftNotes) && bar.leftNotes.length > 0) {
+        let lCursor = barStartBeat;
+        bar.leftNotes.forEach((ln, lIdx) => {
+          const lStart = lCursor;
+          const lEnd = lCursor + ln.d;
+          const lMidi = (ln.p !== '0' && ln.p !== '-')
+            ? degreeToMidi(ln.p, ln.oct || 0, keyRootMidi, ln.acc || '')
+            : null;
+          const lExtraMidis = getLowerSpecs(ln)
+            .map((ls) => degreeToMidi(ls.p, ls.oct || 0, keyRootMidi, ls.acc || ''))
+            .filter((m) => m !== null);
+
+          leftSteps.push({
+            stepIdx: leftSteps.length,
+            secIdx,
+            secName: sec.name,
+            branch,
+            keyRootMidi,
+            keyLabel,
+            lineIdx,
+            barId,
+            domKey: `b${bar.id}_lh_${lIdx}`,
+            p: ln.p,
+            oct: ln.oct || 0,
+            acc: ln.acc || '',
+            d: ln.d,
+            staccato: !!ln.staccato,
+            tieFromPrev: !!ln.tieFromPrev,
+            startBeat: lStart,
+            endBeat: lEnd,
+            midi: lMidi,
+            extraMidis: lExtraMidis,
+          });
+
+          if (ln.p === '-' || ln.tieFromPrev) {
+            for (const ev of lastLeftEvents) {
+              ev.durBeats += ln.d;
+            }
+          } else if (ln.p === '0') {
+            lastLeftEvents = [];
+          } else {
+            const allMidis = [];
+            if (lMidi !== null) allMidis.push(lMidi);
+            allMidis.push(...lExtraMidis);
+            const chordVel = allMidis.length > 1 ? 0.21 : 0.27;
+            const spawned = [];
+            for (const m of allMidis) {
+              const ev = {
+                startBeat: lStart,
+                durBeats: ln.d,
+                midi: m,
+                vel: ln.vel ?? chordVel,
+                timbre: 'hand',
+                staccato: !!ln.staccato,
+              };
+              accompEvents.push(ev);
+              spawned.push(ev);
+            }
+            lastLeftEvents = spawned;
+          }
+
+          lCursor = lEnd;
+        });
+      }
+
       notes.forEach((n) => {
         const stepStart = cursorBeat;
         const stepEnd = cursorBeat + n.d;
         const midi = (n.p !== '0' && n.p !== '-') ? degreeToMidi(n.p, n.oct || 0, keyRootMidi, n.acc || '') : null;
+        const extraMidis = getLowerSpecs(n)
+          .map((ls) => degreeToMidi(ls.p, ls.oct || 0, keyRootMidi, ls.acc || ''))
+          .filter((m) => m !== null);
 
         const step = {
           stepIdx: steps.length,
@@ -221,16 +307,17 @@ export function compileSongTimeline(song, modeId, transposeSemitones = 0) {
           startBeat: stepStart,
           endBeat: stepEnd,
           midi,
+          extraMidis,
         };
         steps.push(step);
 
         if (n.p === '-' || n.tieFromPrev) {
-          if (lastSoundEvent) {
-            lastSoundEvent.durBeats += n.d;
-            lastSoundEvent.endBeat += n.d;
+          for (const ev of lastSoundEvents) {
+            ev.durBeats += n.d;
+            ev.endBeat += n.d;
           }
         } else if (n.p === '0') {
-          lastSoundEvent = null;
+          lastSoundEvents = [];
         } else {
           const graceMidi = n.gr ? degreeToMidi(n.gr.p, n.gr.oct || 0, keyRootMidi, n.gr.acc || '') : null;
           const ev = {
@@ -252,7 +339,30 @@ export function compileSongTimeline(song, modeId, transposeSemitones = 0) {
             oct: n.oct || 0,
           };
           soundEvents.push(ev);
-          lastSoundEvent = ev;
+          const spawned = [ev];
+          for (const em of extraMidis) {
+            const subEv = {
+              startBeat: stepStart,
+              endBeat: stepEnd,
+              durBeats: n.d,
+              midi: em,
+              graceMidi: null,
+              isInterlude: true,
+              staccato: !!n.staccato,
+              pizz: !!n.pizz,
+              trill: false,
+              lineIdx,
+              barId,
+              secIdx,
+              branch,
+              keyRootMidi,
+              p: n.p,
+              oct: n.oct || 0,
+            };
+            soundEvents.push(subEv);
+            spawned.push(subEv);
+          }
+          lastSoundEvents = spawned;
         }
 
         cursorBeat = stepEnd;
@@ -268,11 +378,16 @@ export function compileSongTimeline(song, modeId, transposeSemitones = 0) {
       startBeat: secStart,
       endBeat: cursorBeat,
     });
-    lastSoundEvent = null;
+    lastSoundEvents = [];
+    lastLeftEvents = [];
   });
+
+  // Ensure accompEvents are strictly ordered by startBeat for lookahead scheduling
+  accompEvents.sort((a, b) => a.startBeat - b.startBeat);
 
   return {
     steps,
+    leftSteps,
     soundEvents,
     accompEvents,
     totalBeats: cursorBeat,
