@@ -223,6 +223,7 @@ function initHome() {
     if (filtered.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'add-song-card';
+      empty.style.gridColumn = '1 / -1';
       empty.innerHTML = `
         <div>
           <h3>未找到匹配的曲目</h3>
@@ -231,44 +232,11 @@ function initHome() {
       `;
       songGridEl.appendChild(empty);
     }
-
-    // Always render the tasteful expansion guide card for adding future songs
-    const addCard = document.createElement('article');
-    addCard.className = 'add-song-card';
-    addCard.innerHTML = `
-      <div>
-        <h3>持续扩展曲库</h3>
-        <p>本曲库采用「曲谱数据与播放器分离」架构，新增一首动态简谱只需极简两步，推送后由 GitHub Actions 自动校验拍数并上线：</p>
-        <ol class="step-list">
-          <li>在 <span class="code-chip">songs/新曲名.js</span> 编写音符、拍号与歌词</li>
-          <li>在 <span class="code-chip">songs/index.js</span> 目录表中登记一条记录</li>
-        </ol>
-      </div>
-      <div class="song-card-footer" style="border-top-style:dashed;">
-        <span class="song-card-stats">支持 2/4 · 3/4 · 4/4 · 6/8 及多段转调</span>
-        <button type="button" id="openSchemaModalBtn" class="btn btn-sm">查看曲谱模板</button>
-      </div>
-    `;
-    songGridEl.appendChild(addCard);
-
-    addCard.querySelector('#openSchemaModalBtn').addEventListener('click', () => {
-      document.getElementById('schemaModal').classList.remove('hidden');
-    });
   }
 
   searchInput.addEventListener('input', (e) => {
     searchQuery = e.target.value;
     renderSongCards();
-  });
-
-  // Schema guide modal controls
-  const modal = document.getElementById('schemaModal');
-  document.getElementById('closeSchemaModalBtn').addEventListener('click', () => modal.classList.add('hidden'));
-  modal.addEventListener('click', (e) => {
-    if (e.target === modal) modal.classList.add('hidden');
-  });
-  window.addEventListener('keydown', (e) => {
-    if (e.key === 'Escape') modal.classList.add('hidden');
   });
 
   renderFilterTabs();
