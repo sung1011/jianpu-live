@@ -896,7 +896,7 @@ button, input, select {
 
 @media (min-width: 960px) {
   .settings-panel {
-    grid-template-columns: repeat(4, minmax(0, 1fr));
+    grid-template-columns: minmax(0, 1fr) minmax(0, 0.85fr) minmax(0, 1.45fr) minmax(0, 1.15fr);
   }
 }
 
@@ -928,6 +928,48 @@ button, input, select {
 
 .field-select:focus {
   border-color: var(--primary);
+}
+
+.tag-interactive {
+  border: 1px solid transparent;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease, transform 0.12s ease;
+}
+
+.tag-interactive:hover {
+  border-color: var(--primary);
+  background: var(--primary-glow);
+}
+
+.tag-interactive:active {
+  transform: translateY(1px);
+}
+
+.transpose-control {
+  display: flex;
+  align-items: center;
+  gap: 5px;
+  min-width: 0;
+}
+
+.transpose-control .field-select {
+  flex: 1;
+  min-width: 0;
+  padding: 6px 6px 6px 8px;
+}
+
+.transpose-step-btn {
+  width: 28px;
+  height: 28px;
+  padding: 0;
+  font-size: 15px;
+  font-weight: 700;
+  line-height: 1;
+  flex-shrink: 0;
+}
+
+.transpose-control .hidden {
+  display: none;
 }
 
 .toggle-row {
@@ -1034,6 +1076,25 @@ button, input, select {
   font-family: var(--font-num);
   font-size: 15px;
   font-weight: 600;
+}
+
+.sheet-key-btn {
+  appearance: none;
+  background: transparent;
+  border: 1px solid transparent;
+  border-radius: 6px;
+  padding: 3px 7px;
+  margin: -3px -7px;
+  font: inherit;
+  color: inherit;
+  cursor: pointer;
+  transition: border-color 0.16s ease, background-color 0.16s ease, color 0.16s ease;
+}
+
+.sheet-key-btn:hover {
+  border-color: var(--primary);
+  background: var(--primary-glow);
+  color: var(--primary);
 }
 
 .time-sig {

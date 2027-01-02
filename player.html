@@ -37,7 +37,7 @@
           <div style="min-width:0;">
             <div style="display:flex;align-items:center;gap:8px;flex-wrap:wrap;">
               <h1 id="headerSongTitle" class="player-song-title">梨花颂</h1>
-              <span id="keyBadge" class="tag tag-accent">1=A</span>
+              <button id="keyBadge" type="button" class="tag tag-accent tag-interactive" title="当前调门 · 点击展开 12 调移调切换">1=A</button>
               <span id="headerSongSub" class="hidden-mobile" style="font-size:12px;color:var(--fg-muted);">杨乃林曲 · 2/4</span>
             </div>
             <div class="player-meta-line">
@@ -135,10 +135,15 @@
           <span class="field-label">主旋律音色</span>
           <select id="timbreSelect" class="field-select"></select>
         </label>
-        <label class="field-group">
-          <span class="field-label">调性移调</span>
-          <select id="transposeSelect" class="field-select"></select>
-        </label>
+        <div class="field-group">
+          <span class="field-label">调门 / 移调（12 调自由切换）</span>
+          <div class="transpose-control">
+            <button id="transposeDownBtn" type="button" class="btn btn-icon transpose-step-btn" title="降半音 (-)" aria-label="降半音">−</button>
+            <select id="transposeSelect" class="field-select" aria-label="调门移调"></select>
+            <button id="transposeUpBtn" type="button" class="btn btn-icon transpose-step-btn" title="升半音 (=)" aria-label="升半音">+</button>
+            <button id="transposeResetBtn" type="button" class="btn btn-sm hidden" title="恢复原谱调门">原调</button>
+          </div>
+        </div>
         <div class="field-group">
           <span class="field-label">跟练辅助与导出</span>
           <div class="toggle-row">
@@ -175,7 +180,7 @@
     <section class="sheet-header-card">
       <div class="sheet-header-top">
         <div class="sheet-key-time">
-          <span id="sheetKeyLabel">1=A–B♭</span>
+          <button id="sheetKeyLabel" type="button" class="sheet-key-btn" title="当前调号 · 点击切换 12 调移调">1=A–B♭</button>
           <div class="time-sig">
             <span id="sheetTimeNum">2</span>
             <span class="time-sig-bar"></span>
@@ -225,7 +230,7 @@
 
   <footer class="site-footer">
     <div class="container">
-      <div>快捷键：<kbd>Space</kbd> 播放/暂停 · <kbd>←</kbd>/<kbd>→</kbd> 切换小节 · <kbd>[</kbd>/<kbd>]</kbd> 调节速度 · <kbd>R</kbd> 回到开头</div>
+      <div>快捷键：<kbd>Space</kbd> 播放/暂停 · <kbd>←</kbd>/<kbd>→</kbd> 切换小节 · <kbd>[</kbd>/<kbd>]</kbd> 调节速度 · <kbd>-</kbd>/<kbd>=</kbd> 升降调门 · <kbd>R</kbd> 回到开头</div>
       <div id="offlineStatusBadge" style="margin-top:4px;opacity:0.85;">支持离线使用 · 启动时自动检查更新</div>
     </div>
   </footer>

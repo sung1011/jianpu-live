@@ -135,7 +135,7 @@ export function renderSongScore(song, containerEl, { onNoteClick, onToggleLoop }
       if (line.bracket === 'start') {
         layerMusic.appendChild(svgEl('text', {
           x: x1, y: yBr - 2, 'font-size': 12, 'font-weight': 600,
-          fill: 'var(--primary)',
+          fill: 'var(--primary)', class: 'score-bracket-label',
         }, line.bracketLabel || song.bracketLabel || ''));
         layerMusic.appendChild(svgEl('path', {
           d: `M ${x1} ${yBr + 7} L ${x1 + 5} ${yBr + 2} L ${x2} ${yBr + 2}`,

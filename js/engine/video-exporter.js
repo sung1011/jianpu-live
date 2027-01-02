@@ -1116,7 +1116,10 @@ export async function exportSongToMp4({
     const blob = new Blob([target.buffer], { type: 'video/mp4' });
     const aspectTag = preset.orientation === 'portrait' ? '竖屏' : '横屏';
     const resTag = Math.min(preset.width, preset.height);
-    const filename = `${song.title}_${aspectTag}_${resTag}p_${playbackState.bpm}bpm.mp4`;
+    const keyTag = playbackState.transpose
+      ? `_${(uniqueKeys.length > 1 ? `1=${uniqueKeys.join('-')}` : `1=${uniqueKeys[0]}`).replace(/[♯]/g, '#').replace(/[♭]/g, 'b')}`
+      : '';
+    const filename = `${song.title}${keyTag}_${aspectTag}_${resTag}p_${playbackState.bpm}bpm.mp4`;
 
     return {
       blob,

@@ -117,14 +117,22 @@ async function bootPlayer() {
     (t) => `<option value="${t.id}" ${t.id === (song.defaultTimbre || 'jinghu') ? 'selected' : ''}>${t.label}</option>`
   ).join('');
 
+  const TRANSPOSE_MIN = -12;
+  const TRANSPOSE_MAX = 12;
   const transposeSelect = document.getElementById('transposeSelect');
-  const transposePresets = song.transposePresets || [
-    { value: 0, label: `原谱调性（${song.keyDisplay}）` },
-    { value: -2, label: '降2半音（全音）' },
-    { value: 2, label: '升2半音（全音）' },
-    { value: -12, label: '低八度（降12半音）' },
-  ];
-  transposeSelect.innerHTML = transposePresets.map((p) => `<option value="${p.value}">${p.label}</option>`).join('');
+  const transposeDownBtn = document.getElementById('transposeDownBtn');
+  const transposeUpBtn = document.getElementById('transposeUpBtn');
+  const transposeResetBtn = document.getElementById('transposeResetBtn');
+
+  const presetHintMap = new Map();
+  for (const p of song.transposePresets || []) {
+    if (typeof p.value === 'number' && p.label) {
+      const short = p.label.split('（')[0].trim();
+      if (short && !short.includes('原谱')) {
+        presetHintMap.set(p.value, short);
+      }
+    }
+  }
 
   const bpmSlider = document.getElementById('bpmSlider');
   const [minBpm, maxBpm] = song.bpmRange || [40, 120];
@@ -148,6 +156,49 @@ async function bootPlayer() {
     isPlaying: false,
     currentBeat: 0,
   };
+
+  function formatTransposeOptionLabel(semitones) {
+    const modeObj = song.modes.find((m) => m.id === state.mode) || song.modes[0];
+    const baseRoot = song.baseRootMidi ?? 60;
+    const offsets = [...new Set((modeObj?.sections || []).map((s) => s.keyOffset || 0))];
+    if (!offsets.length) offsets.push(0);
+    const keyNames = [...new Set(offsets.map((ko) => keyNameFromRoot(baseRoot + ko + semitones)))];
+    const keyStr = keyNames.length > 1 ? `1=${keyNames.join('→')}` : `1=${keyNames[0]}`;
+    const hint = presetHintMap.get(semitones);
+    if (semitones === 0) {
+      const strHint = song.stringHint ? ` · ${song.stringHint}` : '';
+      return `${keyStr}（原调${strHint}）`;
+    }
+    const deltaStr = semitones > 0 ? `升${semitones}` : `降${Math.abs(semitones)}`;
+    const octaveTag = semitones === -12 ? '低八度' : (semitones === 12 ? '高八度' : '');
+    const extra = hint || octaveTag;
+    return extra ? `${keyStr}（${deltaStr} · ${extra}）` : `${keyStr}（${deltaStr}半音）`;
+  }
+
+  function syncTransposeControlUI() {
+    transposeSelect.value = String(state.transpose);
+    if (transposeDownBtn) transposeDownBtn.disabled = state.transpose <= TRANSPOSE_MIN;
+    if (transposeUpBtn) transposeUpBtn.disabled = state.transpose >= TRANSPOSE_MAX;
+    if (transposeResetBtn) transposeResetBtn.classList.toggle('hidden', state.transpose === 0);
+  }
+
+  function populateTransposeSelect() {
+    const groups = [
+      { label: '标准 12 调门（近原调音区）', from: -6, to: 5 },
+      { label: '低音区 / 低八度（降 7–12 半音）', from: -12, to: -7 },
+      { label: '高音区 / 高八度（升 6–12 半音）', from: 6, to: 12 },
+    ];
+    transposeSelect.innerHTML = groups.map((g) => {
+      const opts = [];
+      for (let v = g.from; v <= g.to; v++) {
+        opts.push(`<option value="${v}">${formatTransposeOptionLabel(v)}</option>`);
+      }
+      return `<optgroup label="${g.label}">${opts.join('')}</optgroup>`;
+    }).join('');
+    syncTransposeControlUI();
+  }
+
+  populateTransposeSelect();
 
   const audio = new ScoreAudioEngine();
   let timeline = compileSongTimeline(song, state.mode, state.transpose);
@@ -962,6 +1013,16 @@ async function bootPlayer() {
     const baseText = keys.length > 1 ? `1=${keys.join('–')}` : `1=${keys[0]}`;
     const suffix = (state.transpose === 0 && song.stringHint) ? ` (${song.stringHint})` : '';
     document.getElementById('sheetKeyLabel').textContent = baseText + suffix;
+
+    const bracketEls = document.querySelectorAll('#scoreContainer .score-bracket-label');
+    if (bracketEls.length) {
+      const bracketText = keys.length > 1
+        ? `1段${keys[0]} · 2段${keys[1]}`
+        : `全曲 1=${keys[0]}`;
+      bracketEls.forEach((el) => {
+        el.textContent = bracketText;
+      });
+    }
   }
 
   function exportWavFile() {
@@ -977,10 +1038,14 @@ async function bootPlayer() {
           accompaniment: state.accompaniment,
           metronome: state.metronome,
         });
+        const keys = [...new Set(timeline.sections.map((s) => keyNameFromRoot(s.keyRootMidi)))];
+        const keyTag = state.transpose
+          ? `_${(keys.length > 1 ? `1=${keys.join('-')}` : `1=${keys[0]}`).replace(/[♯]/g, '#').replace(/[♭]/g, 'b')}`
+          : '';
         const url = URL.createObjectURL(wavBlob);
         const a = document.createElement('a');
         a.href = url;
-        a.download = `${song.title}_${state.timbre}_${state.bpm}bpm.wav`;
+        a.download = `${song.title}${keyTag}_${state.timbre}_${state.bpm}bpm.wav`;
         document.body.appendChild(a);
         a.click();
         a.remove();
@@ -1069,10 +1134,24 @@ async function bootPlayer() {
   // Settings drawer toggle
   const toggleBtn = document.getElementById('toggleSettingsBtn');
   const settingsPanel = document.getElementById('settingsPanel');
+  const setSettingsOpen = (open) => {
+    settingsPanel.classList.toggle('hidden', !open);
+    toggleBtn.setAttribute('aria-expanded', String(open));
+    toggleBtn.classList.toggle('active', open);
+  };
   toggleBtn.addEventListener('click', () => {
-    const hidden = settingsPanel.classList.toggle('hidden');
-    toggleBtn.setAttribute('aria-expanded', String(!hidden));
-    toggleBtn.classList.toggle('active', !hidden);
+    setSettingsOpen(settingsPanel.classList.contains('hidden'));
+  });
+
+  // Clicking top keyBadge or sheet header key signature opens settings drawer & focuses transpose selector
+  ['keyBadge', 'sheetKeyLabel'].forEach((id) => {
+    const el = document.getElementById(id);
+    if (el) {
+      el.addEventListener('click', () => {
+        setSettingsOpen(true);
+        transposeSelect.focus();
+      });
+    }
   });
 
   modeSelect.addEventListener('change', (e) => {
@@ -1081,6 +1160,7 @@ async function bootPlayer() {
     state.mode = e.target.value;
     state.loopLineIdx = null;
     invalidateFallbackAudio();
+    populateTransposeSelect();
     rebuildTimeline();
     updateLoopUI();
     renderVisualAtBeat(0, true);
@@ -1096,11 +1176,17 @@ async function bootPlayer() {
     }
   });
 
-  transposeSelect.addEventListener('change', (e) => {
+  const setTranspose = (val) => {
+    const nextVal = Math.max(TRANSPOSE_MIN, Math.min(TRANSPOSE_MAX, Math.round(Number(val) || 0)));
+    if (nextVal === state.transpose) {
+      syncTransposeControlUI();
+      return;
+    }
     const wasPlaying = state.isPlaying;
     const curB = getNowBeat();
     if (wasPlaying) pausePlayback();
-    state.transpose = Number(e.target.value);
+    state.transpose = nextVal;
+    syncTransposeControlUI();
     const nextRange = computeSongMidiRange(song, state.transpose);
     keyboard = renderPianoKeyboard(document.getElementById('pianoSvg'), {
       minMidi: nextRange.minMidi,
@@ -1117,7 +1203,12 @@ async function bootPlayer() {
     rebuildTimeline();
     renderVisualAtBeat(curB, false);
     if (wasPlaying) startPlayback(false);
-  });
+  };
+
+  transposeSelect.addEventListener('change', (e) => setTranspose(e.target.value));
+  if (transposeDownBtn) transposeDownBtn.addEventListener('click', () => setTranspose(state.transpose - 1));
+  if (transposeUpBtn) transposeUpBtn.addEventListener('click', () => setTranspose(state.transpose + 1));
+  if (transposeResetBtn) transposeResetBtn.addEventListener('click', () => setTranspose(0));
 
   const bindToggle = (id, key, onChange) => {
     const btn = document.getElementById(id);
@@ -1360,6 +1451,12 @@ async function bootPlayer() {
       setBpm(state.bpm - 4);
     } else if (e.key === ']') {
       setBpm(state.bpm + 4);
+    } else if ((e.key === '-' || e.key === '_') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      setTranspose(state.transpose - 1);
+    } else if ((e.key === '=' || e.key === '+') && !e.ctrlKey && !e.metaKey && !e.altKey) {
+      e.preventDefault();
+      setTranspose(state.transpose + 1);
     }
   });
 
